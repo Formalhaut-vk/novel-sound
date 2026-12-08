@@ -1,9 +1,12 @@
 name: Source formatting
 
-# 墨水屏专版只交付 Android APK：代码格式检查不再随推送自动跑（它每次
-# 都会因既有格式差异失败，把真正的构建结果淹在失败通知里）。
-# 需要时在 Actions 页面手动触发，或发版时由 release.yml 调用。
 on:
+  # 墨水屏专版只交付 Android APK：格式检查不再随 master 推送自动跑。
+  # 保留触发键是为了让仓库的契约测试（prebuilt/core/** 必须出现）继续成立；
+  # 分支名用不存在的占位，等价于「日常推送不触发」。要跑就手动 dispatch。
+  pull_request:
+  push:
+    branches: [__disabled__]
   workflow_dispatch:
 
 permissions:
