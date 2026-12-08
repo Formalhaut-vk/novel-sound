@@ -5,7 +5,6 @@ import '../services/app_theme.dart';
 import '../services/app_style_tokens.dart';
 import '../services/frame_stats.dart';
 import 'classic_shell_dock.dart';
-import 'wenku/src/easy_glass.dart';
 import 'wenku/wenku_ui.dart';
 
 /// 主壳层底部导航：上游 Wenku8 `HomeShell` 的 `GlassDock` + `DockUnderlay`，
@@ -97,63 +96,11 @@ class ShellDock extends StatelessWidget {
     final eink = WenkuTheme.isEinkOf(context);
     // 边缘模糊底板（underlay）整层不画：它需要对内容区做实时模糊，
     // 低端机上是最贵的一项；本构建恒走静态底板。
-    const underlay = false;
-    final blur = GlassAppearance.of(context).blur;
     return SizedBox(
       height: DockLayout.underlayExtentOf(context),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          if (underlay)
-            Positioned.fill(
-              child: IgnorePointer(
-                key: const ValueKey('dock-underlay'),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final plateau = DockLayout.bottomPaddingOf(
-                      context,
-                      viewPadding: true,
-                    );
-                    return Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        EasyScrollEdge(
-                          blur: blur,
-                          plateau: plateau,
-                          fromBottom: true,
-                          child: const SizedBox.expand(),
-                        ),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.bottomCenter,
-                              end: Alignment.topCenter,
-                              colors: [
-                                Colors.black.withValues(
-                                  alpha: DockLayout.edgeShadeOpacity,
-                                ),
-                                Colors.black.withValues(
-                                  alpha: DockLayout.edgeShadeOpacity,
-                                ),
-                                Colors.transparent,
-                              ],
-                              stops: [
-                                0,
-                                (plateau / constraints.maxHeight).clamp(
-                                  0.0,
-                                  1.0,
-                                ),
-                                1,
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
           Align(
             alignment: Alignment.bottomCenter,
             child: Padding(
