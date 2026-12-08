@@ -13,23 +13,28 @@ class FanqieSmsLoginDialog extends StatefulWidget {
   const FanqieSmsLoginDialog({super.key});
 
   /// 返回登录得到的 cookie；用户取消则返回 null。
+  ///
+  /// 用 [showGeneralDialog] 而不是 [showDialog]，且 `transitionDuration`
+  /// 取零——这是墨水屏上「对话框就是不肯出现」的真正根治办法。
+  ///
+  /// 原因：`showDialog` 内部是 `DialogRoute`，它的淡入/缩放动画由
+  /// `DialogRoute.buildTransitions` 挂在 **builder 外面**。之前把
+  /// `TickerMode(enabled: true)` 包在 builder 里的做法，包到的是对话框
+  /// **内容**，管不到包在外面的动画控制器——那个控制器被墨水屏专版
+  /// `main.dart` 里的全局 `TickerMode(enabled: false)` 冻在起始帧，
+  /// 对话框就永远停在 opacity 0，用户只看到输入法弹出来。
+  ///
+  /// 另外 `pageTransitionsTheme` 里的 `_NoPageTransitionBuilder` 只作用于
+  /// `PageRoute`（页面跳转），对 `DialogRoute` 无效，所以这里必须自己指定
+  /// 零时长转场。
   static Future<String?> show(BuildContext context) =>
-      showDialog<String>(
+      showGeneralDialog<String>(
         context: context,
         barrierDismissible: false,
-        builder: (dialogContext) {
-          // 墨水屏专版全局 TickerMode(enabled: false) 会停掉所有 ticker，
-          // 连 showDialog 的入场动画也一起冻在起始帧——对话框停在
-          // opacity 0 / scale 0.9，用户看到的只有被 autofocus 唤起的输入法，
-          // 对话框本体完全不可见（真机反馈：「点了没 UI，只弹出输入法」）。
-          //
-          // 这里给对话框自己的子树重新打开 ticker：入场只需几百毫秒，
-          // 完成后就不再排帧，不会留下残影；但能保证它真的「出现」。
-          return TickerMode(
-            enabled: true,
-            child: const FanqieSmsLoginDialog(),
-          );
-        },
+        barrierLabel: '番茄账号登录',
+        barrierColor: const Color(0x8A000000),
+        transitionDuration: Duration.zero,
+        pageBuilder: (dialogContext, _, __) => const FanqieSmsLoginDialog(),
       );
 
   @override
