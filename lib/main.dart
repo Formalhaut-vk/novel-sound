@@ -36,6 +36,7 @@ import 'pages/library_page.dart';
 import 'pages/mine_page.dart';
 import 'pages/theme_page.dart';
 import 'services/app_log.dart';
+import 'services/nav_probe.dart';
 import 'services/frame_stats.dart';
 import 'services/shell_visibility.dart';
 import 'services/app_theme.dart';
@@ -494,6 +495,11 @@ class _FqAppState extends State<FqApp> {
                       navigatorKey: _navigatorKey,
                       navigatorObservers: [
                         _audioRoutes,
+                        // 墨水屏下全局停 ticker 后没有动画在跑，框架就不排新帧，
+                        // 墨水屏控制器也就不会刷新 —— push 了新页面屏幕上却还是
+                        // 旧画面（用户反馈「点了没跳出来、点空白没反应」）。
+                        // 这个 observer 在每次路由变化后主动催帧，覆盖所有跳转。
+                        if (eink) EinkFrameNudgeObserver(),
                         if (isWindowsDesktop) _desktopRoutes,
                       ],
                       builder: (context, child) {
