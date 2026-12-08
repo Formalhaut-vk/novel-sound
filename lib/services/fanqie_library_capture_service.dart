@@ -110,22 +110,27 @@ class _Collection {
         await _paged('folder_detail', folder: folder);
       }
       // Query exact identities instead of guessing progress timestamp paging.
+      // progress_batch 按 50 本一批，书多时会有几十次往返。Kindle 的单次
+      // 往返几百毫秒，串行就白等。这里只并发「请求」，落盘仍由 [_add] 串行
+      // 完成（它改 shared 状态，不能并发）。
+      final progressTasks = <Future<void> Function()>[];
       for (final entry in books.entries.toList()) {
         final ids = entry.value.toList();
         for (var offset = 0; offset < ids.length; offset += 50) {
-          await _fetch(
-            'progress_batch',
-            type: entry.key,
-            ids: ids.sublist(offset, (offset + 50).clamp(0, ids.length)),
+          final batch = ids.sublist(offset, (offset + 50).clamp(0, ids.length));
+          final type = entry.key;
+          progressTasks.add(
+            () => _fetch('progress_batch', type: type, ids: batch),
           );
         }
       }
+      await _runBatched(progressTasks);
       // Anonymous metadata can complete missing covers/names. No chapter text
       // or recommendations are downloaded, and no account cookie is forwarded.
       final novelIds = {...?books[0], ...?books[1]};
-      for (final id in novelIds) {
-        await _metadata(id);
-      }
+      // 每本书一次详情请求，书架上 300 本就是 300 次串行往返——这是整个
+      // 采集里最慢的一段。同样只并发请求，写入留在 [_metadata] 内串行。
+      await _runBatched([for (final id in novelIds) () => _metadata(id)]);
     } on BackendRequestAborted {
       stopReason = '用户取消；已收到的数据保留，尚未请求的部分没有采集';
     } on _CaptureLimit catch (error) {
@@ -338,6 +343,53 @@ class _Collection {
     }
   }
 
+  /// 并发度。Kindle 的 wifi 栈吃不消太多并发，3 路是实测比较稳的值；
+  /// 再多容易出现 socket 超时，反而更慢。
+  static const _concurrency = 3;
+
+  /// 串行写入链：[_add] 会改 pending/sources/usedBytes，并发调用会把分卷
+  /// 边界算错（同一个响应被算两次大小），所以请求并发、写入排队。
+  Future<void> _writeLock = Future<void>.value();
+
+  /// 并发跑一批任务，同时最多 [_concurrency] 个在飞。
+  ///
+  /// 任务里抛出的 [_CaptureLimit] / [_CaptureStorage] / [BackendRequestAborted]
+  /// 会向上冒泡，和串行版本行为一致——这类错误本来就该中止整个采集。
+  Future<void> _runBatched(List<Future<void> Function()> tasks) async {
+    if (tasks.isEmpty) return;
+    var index = 0;
+    Object? firstError;
+    StackTrace? firstStack;
+
+    Future<void> worker() async {
+      while (true) {
+        if (firstError != null) return;
+        final i = index++;
+        if (i >= tasks.length) return;
+        try {
+          await tasks[i]();
+        } catch (error, stack) {
+          firstError ??= error;
+          firstStack ??= stack;
+          return;
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < _concurrency; i++) worker()]);
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStack!);
+    }
+  }
+
+  /// 把 [action] 排进串行写入链，保证 [_add] 不会并发执行。
+  Future<T> _serializedWrite<T>(Future<T> Function() action) {
+    final next = _writeLock.then((_) => action());
+    // 即使 action 抛错，锁也要继续往下传，否则后续写入永远挂住。
+    _writeLock = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
+
   Future<void> _paged(String resource, {int type = 0, String? folder}) async {
     var offset = 0;
     for (var page = 0; page < 200; page++) {
@@ -387,12 +439,14 @@ class _Collection {
     progress('正在补充书籍详情，已保存 ${sources.length} 个响应');
     try {
       final payload = await ApiClient.instance.fanqieBookMetadata(id);
-      await _add({
-        'resource': 'book_detail',
-        'bookId': id,
-        'status': 'received',
-        'payload': _clean(payload),
-      });
+      await _serializedWrite(
+        () => _add({
+          'resource': 'book_detail',
+          'bookId': id,
+          'status': 'received',
+          'payload': _clean(payload),
+        }),
+      );
     } on BackendRequestAborted {
       rethrow;
     } on _CaptureLimit {

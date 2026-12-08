@@ -504,6 +504,25 @@ class _FqAppState extends State<FqApp> {
                       ],
                       builder: (context, child) {
                         final palette = HomePalette.of(context);
+                        // 墨水屏：全局把 MediaQueryData.disableAnimations 置真。
+                        //
+                        // 之前只有书架页自己设了这个开关（shelf_performance_
+                        // scope.dart），其他页面的弹层拿到的都是 false，于是
+                        // 它们会跑默认入场动画；而全局 TickerMode(false) 把
+                        // AnimationController 停在 t=0，动画推不动，弹层就卡在
+                        // 屏幕外——真机上表现为「点二级菜单，1.9 秒后才出来」。
+                        //
+                        // 在 builder 最外层统一设一次，所有页面、所有
+                        // showModalBottomSheet / showGeneralDialog 都会继承，
+                        // 不必改 39 个调用点。
+                        final resolvedChild = eink
+                            ? MediaQuery(
+                                data: MediaQuery.of(
+                                  context,
+                                ).copyWith(disableAnimations: true),
+                                child: child ?? const SizedBox.shrink(),
+                              )
+                            : (child ?? const SizedBox.shrink());
                         // 墨水屏专版：全局停掉所有 ticker。
                         //
                         // Kindle 的安卓 7.1 是纯 CPU 光栅化 + 墨水屏整屏刷新，
@@ -523,7 +542,7 @@ class _FqAppState extends State<FqApp> {
                             preference: TabletPreferences.instance.enabled,
                             child: TickerMode(
                               enabled: !eink,
-                              child: child ?? const SizedBox.shrink(),
+                              child: resolvedChild,
                             ),
                           ),
                         );

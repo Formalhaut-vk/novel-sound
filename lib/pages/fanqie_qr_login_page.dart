@@ -1,4 +1,4 @@
-// 番茄扫码登录页：在设备上画出一张二维码，用户用番茄/抖音 App 扫一下。
+// 番茄扫码登录页：在设备上画出一张二维码，用户用番茄小说 App 扫一下。
 //
 // 设计要点（全部围绕 Kindle 的墨水屏特性）：
 //
@@ -158,7 +158,7 @@ class _FanqieQrLoginPageState extends State<FanqieQrLoginPage> {
   Widget _statusLine(HomePalette palette, Color ink) {
     final text = switch (_stage) {
       _Stage.loading => '正在获取二维码…',
-      _Stage.waiting => '请用抖音 App 扫码',
+      _Stage.waiting => '请用番茄小说 App 扫码',
       _Stage.scanned => '已扫码，请在手机上点「确认登录」',
       _Stage.failed => _error ?? '登录失败',
     };
@@ -219,13 +219,13 @@ class _FanqieQrLoginPageState extends State<FanqieQrLoginPage> {
   }
 
   Widget _steps(Color ink) {
-    // 服务端明确要求用「抖音 App」扫码验证（番茄自己的扫码入口不一定有），
-    // 所以把抖音放第一位，番茄小说作为备选。
+    // 实测：番茄小说 App 能直接扫这个码并弹出自己的「确认登录」。
+    // 服务端的 copywriting 建议用抖音，但抖音扫完会落到 snssdk 的通用验证页
+    // （那里只推荐「番茄作家助手」），还得再装一个 App——没必要。
     final lines = <String>[
-      '1. 打开手机上的抖音 App（番茄小说也行）',
-      '2. 点右上角「扫一扫」',
+      '1. 打开手机上的番茄小说 App',
+      '2. 首页右上角或「我的」页找「扫一扫」',
       '3. 对准上面的二维码，然后在手机上点「确认登录」',
-      if (_code?.hint case final hint? when hint.isNotEmpty) '提示：$hint',
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

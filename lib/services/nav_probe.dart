@@ -21,6 +21,8 @@
 //
 //   tap   → push 调用（点击回调里有没有同步重活）
 //   push  → 目标页首帧（路由插入 + 页面构建 + 布局 + 光栅化）
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import 'app_log.dart';
@@ -111,14 +113,26 @@ class EinkFrameNudgeObserver extends NavigatorObserver {
     _popClock
       ..reset()
       ..start();
+    // 墨水屏上 TickerMode(false) 让没有任何东西排帧，`ensureVisualUpdate()`
+    // 只保证「下一帧会被安排」。如果这一次没赶上，秒表就会一直走，日志里
+    // 打出 `路由pop：11482ms` 这种数字——看起来像 pop 花了 11 秒，实际是
+    // 一直在等一个永远不会自己到来的帧。
+    //
+    // 连续催两次：一次立刻、一次在微任务之后。第二次能覆盖「第一次催帧时
+    // 路由栈还没稳定」的情况。
     WidgetsBinding.instance.ensureVisualUpdate();
+    scheduleMicrotask(() {
+      WidgetsBinding.instance.ensureVisualUpdate();
+    });
     // 真正要量的是「退回上一页后，上一页多久重新画出来」。上一页的
     // State 一直挂着，pop 触发的重建才是慢的来源，与 pop 调用本身无关。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ms = _popClock.elapsedMilliseconds;
       _popClock.reset();
       WidgetsBinding.instance.ensureVisualUpdate();
-      AppLog.i('ui', '路由pop首帧：${ms}ms（退回 ${previousRoute?.settings.name ?? previousRoute?.runtimeType ?? "?"}）');
+      // 超过 1 秒的 pop 值得单独标出来，方便和「真的卡了」区分。
+      final tag = ms > 1000 ? '（偏慢）' : '';
+      AppLog.i('ui', '路由pop首帧：${ms}ms$tag（退回 ${previousRoute?.settings.name ?? previousRoute?.runtimeType ?? "?"}）');
     });
   }
 

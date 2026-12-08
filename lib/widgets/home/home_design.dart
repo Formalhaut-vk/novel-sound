@@ -1,3 +1,4 @@
+import '../../services/app_log.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 
@@ -169,7 +170,17 @@ class _HomePressableState extends State<HomePressable>
     with SingleTickerProviderStateMixin {
   late final _scale = AnimationController.unbounded(vsync: this, value: 1);
 
+  /// 手指按下的时刻。用来量「按下 → onTap 回调」这段延迟。
+  ///
+  /// 真机上「点了按钮要等十几秒才跳转」时，push 本身只有 1ms、目标页
+  /// 首帧也就 185ms，说明时间花在这两者之间——也就是手势被识别成点击、
+  /// 回调被派发的这一段。不测这一段就分不清是手势层卡了还是页面卡了。
+  Stopwatch? _pressClock;
+
   void _press(bool pressed) {
+    if (pressed) {
+      _pressClock = Stopwatch()..start();
+    }
     if (einkModeNotifier.value || MediaQuery.disableAnimationsOf(context)) {
       _scale.stop();
       _scale.value = 1;
@@ -202,7 +213,17 @@ class _HomePressableState extends State<HomePressable>
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: widget.onTap,
+          onTap: () {
+            final ms = _pressClock?.elapsedMilliseconds;
+            _pressClock = null;
+            if (ms != null && ms > 400) {
+              AppLog.i(
+                'ui',
+                '按下→点击 ${widget.semanticLabel ?? widget.child.runtimeType}：${ms}ms',
+              );
+            }
+            widget.onTap();
+          },
           onLongPress: widget.onLongPress,
           onTapDown: (_) => _press(true),
           onTapUp: (_) => _press(false),
