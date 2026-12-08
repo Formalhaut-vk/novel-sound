@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'app_log.dart';
@@ -31,7 +30,6 @@ class FanqieSmsLogin {
 
   static const _origin = 'https://fanqienovel.com';
   static const _aid = '2503';
-  static const _loginPage = '$_origin/main/writer/login';
 
   final http.Client _client;
 
