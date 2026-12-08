@@ -441,6 +441,10 @@ class ChapterCacheStore implements ChapterCache {
   Future<List<CachedBookSummary>> books() => _serializeCatalog((box) async {
     await _ensureCatalogueCoverage(box);
     final books = <CachedBookSummary>[];
+    // 排序键在遍历时就地算好：原来比较器里每个元素都要 box.get() 两次，
+    // 一次排序就是 O(n log n) 次 Hive 读取。墨水屏设备（Kindle）的存储很慢，
+    // 二三十本书就能让这一段卡住 UI 一两秒，表现为「点什么都是慢」。
+    final sortKeys = <String, int>{};
     for (final key in box.keys) {
       if (key is! String || !key.startsWith('book:')) continue;
       final raw = box.get(key);
@@ -450,13 +454,14 @@ class ChapterCacheStore implements ChapterCache {
       final book = CachedBook.fromMap(raw);
       if (book == null) continue;
       books.add(CachedBookSummary(book, stats));
+      sortKeys[book.id] = _bookSortKey(raw);
     }
-    books.sort(
-      (a, b) => _bookSortKey(
-        box,
-        'book:${b.book.id}',
-      ).compareTo(_bookSortKey(box, 'book:${a.book.id}')),
-    );
+    books.sort((a, b) {
+      // 取不到键的按 0 处理，与 _bookSortKey 原来的回退行为一致。
+      final keyA = sortKeys[a.book.id] ?? 0;
+      final keyB = sortKeys[b.book.id] ?? 0;
+      return keyB.compareTo(keyA);
+    });
     return books;
   });
 
@@ -535,9 +540,9 @@ class ChapterCacheStore implements ChapterCache {
     }
   });
 
-  int _bookSortKey(Box<dynamic> box, String key) {
-    final raw = box.get(key);
-    if (raw is! Map) return 0;
+  /// 从已读出的记录里取排序键。调用方应先用 box.get() 拿到 map 再传进来，
+  /// 避免在排序比较器里反复触碰 Hive。
+  int _bookSortKey(Map<dynamic, dynamic> raw) {
     final value = raw['lastAccessedAt'] ?? raw['cachedAt'];
     return value is num && value.isFinite ? value.toInt() : 0;
   }
