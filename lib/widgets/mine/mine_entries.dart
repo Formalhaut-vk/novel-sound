@@ -8,6 +8,7 @@ import '../../pages/cached_dramas_page.dart';
 import '../../pages/library_backup_page.dart';
 import '../../pages/settings_page.dart';
 import '../../services/app_style_tokens.dart';
+import '../../services/nav_probe.dart';
 import '../home/home_sheet.dart';
 import '../wenku/wenku_ui.dart';
 
@@ -26,7 +27,7 @@ class MineEntries extends StatelessWidget {
           title: '设置',
           subtitle: '阅读、外观、播放与本地数据',
           icon: CupertinoIcons.settings,
-          onTap: () => _push(context, const SettingsPage()),
+          onTap: () => _push(context, const SettingsPage(), label: '设置'),
         ),
         SizedBox(height: style.entryGap),
         FeatureEntry(
@@ -42,7 +43,11 @@ class MineEntries extends StatelessWidget {
           title: '备份与导入',
           subtitle: '本机备份、恢复与外部书架导入',
           icon: CupertinoIcons.archivebox,
-          onTap: () => _push(context, const LibraryBackupPage()),
+          onTap: () => _push(
+            context,
+            const LibraryBackupPage(),
+            label: '备份与导入',
+          ),
         ),
         SizedBox(height: style.entryGap),
         // 上游“关于”副标题显示版本与更新状态；fqapp 没有 AppUpdates 模块，
@@ -59,8 +64,15 @@ class MineEntries extends StatelessWidget {
   }
 }
 
-void _push(BuildContext context, Widget page) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+void _push(BuildContext context, Widget page, {String? label}) {
+  // 带计时的导航：区分点击延迟 / 路由插入 / 目标页首帧。见 [pushProbed]。
+  pushProbed(
+    context,
+    MaterialPageRoute<void>(builder: (_) => page),
+    label: label ?? page.runtimeType.toString(),
+    clock: startTapClock(),
+  );
+}
 
 /// 小说与短剧使用两套缓存存储，入口仍先让用户选择要管理的类型。
 Future<void> _showCacheChoices(BuildContext context) async {
