@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/app_theme.dart';
 import '../services/fanqie_sms_login_service.dart';
+import 'home/home_design.dart';
 
 /// 番茄手机号验证码登录对话框。
 ///
