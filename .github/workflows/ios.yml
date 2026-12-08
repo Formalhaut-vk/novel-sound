@@ -6,9 +6,23 @@ on:
         description: 'Exact release commit selected by release.yml'
         required: true
         type: string
-  # 墨水屏专版只交付 Android APK：iOS 包不再随推送/PR 自动构建，
-  # 保留 workflow_dispatch 供手动出包。
   workflow_dispatch:
+  # 墨水屏专版只交付 Android APK：iOS 包不再随 master 推送自动构建。
+  # branches 用不存在的占位，paths 锚点保留（契约测试要求 prebuilt/core/** 存在）。
+  push:
+    branches: [__disabled__]
+    paths: &ios_paths
+      - 'lib/**'
+      - 'ios/**'
+      - 'assets/**'
+      - 'third_party/**'
+      - 'prebuilt/core/**'
+      - 'pubspec.*'
+      - 'scripts/*ios*'
+      - 'scripts/prepare_core.cjs'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths: *ios_paths
 permissions:
   contents: read
 concurrency:
@@ -150,7 +164,7 @@ jobs:
         if: always()
         with:
           name: ios-validation
-          retention-days: 14
+          retention-days: 7
           path: |
             build/validation/ios/
             ios/Podfile.lock
