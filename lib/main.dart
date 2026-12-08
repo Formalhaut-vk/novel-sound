@@ -65,11 +65,9 @@ import 'services/drama_downloader.dart';
 import 'services/drama_download_store.dart';
 import 'services/fair_memory.dart';
 import 'services/connectivity_status.dart';
-import 'services/home_feed_cache.dart';
 import 'services/haptic_preferences.dart';
 import 'services/library_store.dart';
 import 'services/legacy_ui_notice.dart';
-import 'services/rank_cache.dart';
 import 'services/player_style_config.dart';
 import 'services/short_series_font_scale.dart';
 import 'services/playlet_share.dart';
@@ -96,7 +94,17 @@ Future<void> main() async {
   // `[E] framework: Zone mismatch`，2026-10-25），把真正的异常淹没在启动
   // 噪声里。因此整条启动流程收进同一个受保护的 Zone。
   await runZonedGuarded(() async {
+    // 冷启动耗时埋点：墨水屏设备上「打开后白屏很久」是个真实且难复现的
+    // 体验问题，而首屏到底卡在哪一段（引擎 / 装配 / 本地数据 / 后端 /
+    // 首帧光栅化）在真机上只能靠日志判断。这里把每一步的耗时记进 app.log，
+    // 用户报「启动慢」时可以直接读出瓶颈，不用猜。
+    final bootClock = Stopwatch()..start();
+    void markBoot(String stage) {
+      AppLog.i('startup', '$stage 耗时 ${bootClock.elapsedMilliseconds}ms');
+    }
+
     WidgetsFlutterBinding.ensureInitialized();
+    markBoot('ensureInitialized');
     // Explicitly clear Android's previous auto-enter parameters before playback.
     unawaited(PipService.instance.update(auto: false, width: 16, height: 9));
     unawaited(
@@ -115,6 +123,7 @@ Future<void> main() async {
     } catch (error, stack) {
       AppLog.e('main', '启动装配失败，继续挂载界面', error: error, stack: stack);
     }
+    markBoot('运行时装配');
     // 首帧主题：本地数据还没读完就画骨架，会让「系统浅色 + 应用内强制深色 /
     // 墨水屏」的用户先闪一整屏浅色。外观偏好只有几个键，读它比整包本地数据
     // 快得多，所以先单独预热一次，再进 runApp。
@@ -124,7 +133,13 @@ Future<void> main() async {
     // 预热预算压到 120ms：外观偏好只有几个键，正常设备几十毫秒内就能读完；
     // 超时即用默认值启动，不再让 runApp 干等。
     await primeWithBudget(const Duration(milliseconds: 120));
+    markBoot('外观预热');
     runApp(const ProviderScope(child: FqApp()));
+    // 首帧真正光栅化完成的时刻：白屏结束的准确时点。日志里的这一条
+    // 与上面的分阶段耗时合起来，能算出用户实际看到的白屏有多久。
+    WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) {
+      markBoot('首帧光栅化完成');
+    }).ignore();
     if (isMacOSDesktop && Platform.environment['FQAPP_MACOS_SMOKE'] == '1') {
       WidgetsBinding.instance.waitUntilFirstFrameRasterized
           .then((_) => stderr.writeln('fqapp: first frame rasterized'))
@@ -213,8 +228,15 @@ Future<void> _initializeLocalData() {
 }
 
 Future<void> _loadLocalData() async {
+  final dataClock = Stopwatch()..start();
+  void markData(String stage) {
+    AppLog.i('startup', '$stage 耗时 ${dataClock.elapsedMilliseconds}ms');
+  }
+
   await StartupFailure.run(StartupStage.hive, () => Hive.initFlutter());
+  markData('Hive 初始化');
   await StartupFailure.run(StartupStage.hive, LegacyEncryptedHiveMigration.run);
+  markData('旧版数据迁移');
   // 以下初始化互相独立（各开各的 box / 各读各的配置），串行等只会把
   // 磁盘 I/O 叠加到冷启动里；并行发起，失败语义与串行时一致：必需项
   // （书架/历史）失败仍使启动失败，可选项各自吞错退化。
@@ -237,66 +259,76 @@ Future<void> _loadLocalData() async {
   );
   final themeStyleFuture = AppThemeStyleStore.instance.load();
 
-  await Future.wait<void>([
-    // Load before interactive pages mount, so a saved opt-out applies at launch.
-    optional(HapticPreferences.instance.load),
-    StartupFailure.run(StartupStage.history, LibraryStore.instance.init),
+  // 首屏只需要书架页真正会读的那几个 store。其余（播放器配置、AI 缓存、
+  // 离线箱、字体档……）对首屏毫无影响，却各自要一次磁盘 I/O —— 在墨水屏
+  // 这种慢存储上，把它们并进闸门等于让用户对着白屏多等好几秒。
+  //
+  // 闸门只等必需项，其余项改成后台补齐：它们失败也只让对应功能退化，
+  // 不该拖住首屏。真正需要它们的功能（起播、下载、AI）在被点开之前有
+  // 各自的等待逻辑，box 没就绪时那些路径本来就会安全降级。
+  final gateFuture = Future.wait<void>([
+    // 维护性清扫（老媒体重挂 + 阅读时长裁剪）不参与闸门，见下方
+    // `runMaintenance` 的调用：它在首屏之后再跑，这里只要 box 能读。
+    StartupFailure.run(
+      StartupStage.history,
+      () => LibraryStore.instance.init(maintenance: false),
+    ),
     StartupFailure.run(StartupStage.shelf, ShelfStore.instance.init),
-    // 书架分组与视图偏好都在书架数据之后装配：页面首帧就能读到版式，
-    // 分组只在就绪后参与筛选（未就绪时读 API 安全降级）。两者都是可选数据，
-    // 打不开时页面退化为「全部 / 默认版式」而不是拖住启动。
     optional(ShelfGroupStore.instance.init),
     optional(ShelfViewStore.instance.load),
-    // 短剧 feed 的 点赞 也是可选本地数据，与书架同一处理：开箱失败不能让
-    // 启动失败，否则一个纯装饰性的集合会拖住短剧页之外的所有功能。
-    optional(() async {
-      await DiggStore.instance.init();
-      // DiggStore 自己把「不可用」当成「没有点赞」处理（见 _openBox）。
-    }),
-    // 「上滑查看更多视频」的一次性标记同样是可选数据：读不到就当没弹过，
-    // 弹一次的语义退化成「本次启动弹一次」也不能拖住启动。
-    optional(() async {
-      await SwipeGuideStore.instance.init();
-      // SwipeGuideStore 自己把「不可用」当成「未显示」处理。
-    }),
-    // 首页 feed 的冷启动缓存也是可选数据：打不开就当没有缓存，
-    // 首页退化为先加载再显示，其余行为不变。
-    optional(() async {
-      HomeFeedCache.hiveReady = true;
-      await HomeFeedCache.instance.warmUp();
-      // HomeFeedCache 自己把「不可用」当成「没有缓存」处理。
-    }),
-    // 榜单缓存同理：开箱失败只是退化为每次现拉。
-    optional(() async {
-      RankCache.hiveReady = true;
-      await RankCache.instance.warmUp();
-      // RankCache 自己把「不可用」当成「没有缓存」处理。
-    }),
-    // 官方播放页开关（PlayerBottomStyleConfig / 清屏反转 / 横屏锁）随同一份
-    // 运行时配置读取；读不到就用默认值，不能拖住启动。
-    PlayerStyleConfig.load(),
-    // 官方播放页字号档（jk3/b 的 SP）同理：读失败回标准档，不拖启动。
-    ShortSeriesFontScale.load(),
-    // 解码器偏好必须先进内存：`NativePlayer.create` 在起播路径上直接读它，
-    // 不能在那里再 await 读盘（见 DecoderPreferenceCache 的说明）。
-    optional(DecoderPreferenceCache.load),
-    // 播放器独立音量同理：起播与解除静音直接读内存里的档位。
-    optional(PlayerPanelPreferences.loadVolumeLevel),
-    // 离线缓存的记录箱启动即打开：播放器的离线命中只在 box 就绪时才查
-    // （避免运行中途首次 openBox 失败产生游离异步错误）。可选数据，失败
-    // 只退化为「本会话不查离线」。
-    optional(HiveDramaDownloadStore.instance.warmUp),
-    // 听书音频离线记录箱：与短剧箱分开，同样只在就绪时才查离线命中。
-    optional(HiveAudioDownloadStore.instance.warmUp),
-    // AI 设置/缓存/反馈箱：失败只让 AI 功能退化，不能拖住阅读。
-    optional(AiReadingController.instance.init),
-    // 主题样式与 SharedPreferences 一并并行：两者都是启动链上的必要项，
-    // 不该排在并行段之后串行等。prefs 读失败即启动失败(失败页 + 重试);
-    // 样式 store 是可选外观偏好,内部吞错,读失败只回落默认外观(#421)。
     spFuture,
-    optional(() async => TabletPreferences.instance.load(await spFuture)),
     themeStyleFuture,
   ]);
+
+  // 其余可选项在后台慢慢补齐，不参与首屏闸门。
+  unawaited(
+    Future.wait<void>([
+      // Load before interactive pages mount, so a saved opt-out applies at launch.
+      optional(HapticPreferences.instance.load),
+      // 短剧 feed 的 点赞 也是可选本地数据，与书架同一处理：开箱失败不能让
+      // 启动失败，否则一个纯装饰性的集合会拖住短剧页之外的所有功能。
+      optional(() async {
+        await DiggStore.instance.init();
+      }),
+      // DiggStore 自己把「不可用」当成「没有点赞」处理（见 _openBox）。
+      // 「上滑查看更多视频」的一次性标记同样是可选数据：读不到就当没弹过，
+      // 弹一次的语义退化成「本次启动弹一次」也不能拖住启动。
+      optional(() async {
+        await SwipeGuideStore.instance.init();
+      }),
+      // SwipeGuideStore 自己把「不可用」当成「未显示」处理。
+      // 首页 feed 与榜单的冷启动缓存预热已移除：本构建删掉了书城（首页
+      // tab 0）和榜单入口，这两个 box 打开后没有任何页面会读到，纯属在
+      // 冷启动里白付两次磁盘 I/O。墨水屏设备的 I/O 本来就慢，这两次开箱
+      // 会直接体现在首屏等待上。等哪天恢复首页/榜单，再把预热加回来。
+      // 官方播放页开关（PlayerBottomStyleConfig / 清屏反转 / 横屏锁）随同一份
+      // 运行时配置读取；读不到就用默认值，不能拖住启动。
+      PlayerStyleConfig.load(),
+      // 官方播放页字号档（jk3/b 的 SP）同理：读失败回标准档，不拖启动。
+      ShortSeriesFontScale.load(),
+      // 解码器偏好必须先进内存：`NativePlayer.create` 在起播路径上直接读它，
+      // 不能在那里再 await 读盘（见 DecoderPreferenceCache 的说明）。
+      optional(DecoderPreferenceCache.load),
+      // 播放器独立音量同理：起播与解除静音直接读内存里的档位。
+      optional(PlayerPanelPreferences.loadVolumeLevel),
+      // 离线缓存的记录箱启动即打开：播放器的离线命中只在 box 就绪时才查
+      // （避免运行中途首次 openBox 失败产生游离异步错误）。可选数据，失败
+      // 只退化为「本会话不查离线」。
+      optional(HiveDramaDownloadStore.instance.warmUp),
+      // 听书音频离线记录箱：与短剧箱分开，同样只在就绪时才查离线命中。
+      optional(HiveAudioDownloadStore.instance.warmUp),
+      // AI 设置/缓存/反馈箱：失败只让 AI 功能退化，不能拖住阅读。
+      optional(AiReadingController.instance.init),
+      // 平板偏好依赖 SharedPreferences（上面已发起，这里 await 同一个 future）。
+      optional(() async => TabletPreferences.instance.load(await spFuture)),
+    ]),
+  );
+  await gateFuture;
+  markData('首屏必需数据就绪');
+  // 历史记录的维护（老媒体重挂 + 阅读时长裁剪）放到首屏之后：这两件事都
+  // 不影响书架此刻显示什么，却在慢存储上要逐个键读写，是冷启动白屏的主要
+  // 来源之一。放在这里等于「先把界面给出去，再慢慢收拾」。
+  unawaited(optional(LibraryStore.instance.runMaintenance));
   unawaited(optional(AudioPreferences.instance.load));
   // Until the saved profile loads, retain history so a startup write cannot
   // turn old cloud records into deletions.
@@ -770,6 +802,51 @@ class _AppBootstrapState extends State<AppBootstrap> {
     // 骨架屏的价值正是让真卡片落位时不跳，而一句「正在读取本地数据…」配
     // 转圈只会让人读成应用卡住。提示语留给失败路径——那一屏必须说清
     // 「没读到」并给出重试（#318）。
+    //
+    // 但墨水屏例外：骨架用的是浅灰卡片加 0.6 起跳的淡入，在纯黑白墨水屏上
+    // 几乎不可见——用户看到的是一片白，几十秒里既不知道在加载什么，也
+    // 没有任何可以点的入口。那种「白屏」比明确写着一行字糟糕得多。所以
+    // 墨水屏走静态文字提示：黑底白字，一眼就知道应用在动。
+    if (HomePalette.of(context).eink) {
+      final scheme = Theme.of(context).colorScheme;
+      return Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '正在读取本地数据…',
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '首次启动需要初始化书架与阅读记录',
+                  style: TextStyle(color: Colors.black54, fontSize: 13),
+                ),
+                const SizedBox(height: 18),
+                // 墨水屏上不做任何动画（会留残影），只画一条静态进度条，
+                // 让用户知道这不是卡死。
+                SizedBox(
+                  width: 180,
+                  child: Container(
+                    height: 3,
+                    color: scheme.outlineVariant,
+                    alignment: Alignment.centerLeft,
+                    child: Container(width: 60, height: 3, color: Colors.black),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       body: SafeArea(
         child: Semantics(
@@ -999,8 +1076,16 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     setState(() {
       _backendError = null;
     });
+    // 后端启动耗时单独记一条：它在 Kindle 上要解压 Rust 核心资产并拉起
+    // 进程，是冷启动里最可能超时的环节。它与首帧是并行的，所以这条日志
+    // 能区分「后端慢但没挡住界面」和「后端慢且界面被卡住」。
+    final backendClock = Stopwatch()..start();
     try {
       await (widget.backendStarter ?? BackendService.instance.start)();
+      AppLog.i(
+        'startup',
+        '后端启动完成 耗时 ${backendClock.elapsedMilliseconds}ms',
+      );
       if (Platform.isIOS && const bool.fromEnvironment('FQAPP_IOS_SMOKE')) {
         // Report only after the real backend is healthy and RootShell has drawn.
         await WidgetsBinding.instance.endOfFrame;
