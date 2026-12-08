@@ -1,27 +1,8 @@
 name: Linux Arch draft build
 on:
+  # 墨水屏专版只交付 Android APK：Linux 包不再随推送/PR 自动构建，
+  # 保留 workflow_dispatch 供手动出包。
   workflow_dispatch:
-  pull_request:
-    paths: &linux_paths
-      - 'lib/**'
-      - 'test/**'
-      - 'prebuilt/core/**'
-      - 'native/**'
-      - 'linux/**'
-      - 'third_party/**'
-      - 'assets/**'
-      - 'pubspec.*'
-      - 'scripts/**'
-      - 'packaging/arch/**'
-      - 'LINUX.md'
-      - '.github/workflows/linux.yml'
-  push:
-    branches: [master]
-    # Tag pushes bypass paths filtering and supply matching artifacts for a
-    # manually dispatched formal release. Preview release resolves each
-    # platform's latest green master build with explicit commit provenance.
-    tags: ['v*']
-    paths: *linux_paths
 permissions:
   contents: read
 concurrency:
