@@ -82,14 +82,14 @@ Stopwatch startTapClock() => Stopwatch()..start();
 /// `showDialog`、`showModalBottomSheet`、命名路由），只要路由栈变了就催一帧。
 /// 逐入口单独改容易漏，这里一次覆盖。
 class EinkFrameNudgeObserver extends NavigatorObserver {
+  /// 每次路由变化都重新计时的秒表。
+  ///
+  /// 早先的实现只在 `didPush` 里 reset，导致 `didPop` 打出来的是「上一次
+  /// 路由变化到这次 pop」的间隔——用户在一页上停了 50 秒，日志就记
+  /// `路由pop:50675ms`，看起来像 pop 花了 50 秒，完全是误导。现在
+  /// `didPop` 自己也 reset，并且用独立秒表量「pop → 上一页首帧」。
   final Stopwatch _clock = Stopwatch();
-
-  void _bump(String what) {
-    final ms = _clock.elapsedMilliseconds;
-    _clock.reset();
-    WidgetsBinding.instance.ensureVisualUpdate();
-    AppLog.i('ui', '路由$what：${ms}ms');
-  }
+  final Stopwatch _popClock = Stopwatch();
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
@@ -107,11 +107,25 @@ class EinkFrameNudgeObserver extends NavigatorObserver {
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    _bump('pop');
+    _clock.reset();
+    _popClock
+      ..reset()
+      ..start();
+    WidgetsBinding.instance.ensureVisualUpdate();
+    // 真正要量的是「退回上一页后，上一页多久重新画出来」。上一页的
+    // State 一直挂着，pop 触发的重建才是慢的来源，与 pop 调用本身无关。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ms = _popClock.elapsedMilliseconds;
+      _popClock.reset();
+      WidgetsBinding.instance.ensureVisualUpdate();
+      AppLog.i('ui', '路由pop首帧：${ms}ms（退回 ${previousRoute?.settings.name ?? previousRoute?.runtimeType ?? "?"}）');
+    });
   }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    _bump('replace');
+    _clock.reset();
+    WidgetsBinding.instance.ensureVisualUpdate();
+    AppLog.i('ui', '路由replace：已完成');
   }
 }
