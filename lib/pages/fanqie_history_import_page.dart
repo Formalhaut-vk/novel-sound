@@ -27,6 +27,7 @@ import '../services/fanqie_library_import_service.dart';
 import '../services/linux_platform.dart';
 import '../widgets/app_ui/app_ui_scope.dart';
 import '../widgets/data_transfer_widgets.dart';
+import '../widgets/fanqie_sms_login_dialog.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/settings/settings_adaptive.dart';
 import '../widgets/settings/settings_archive_page.dart';
@@ -152,6 +153,11 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
     }
   }
 
+  /// 从番茄账号读取书架。
+  ///
+  /// 墨水屏上优先走手机号验证码登录：内嵌 WebView 在 Kindle 的 Silk 引擎上
+  /// 渲染不出番茄登录页（页面依赖三个字节风控 SDK），而验证码登录是纯 HTTP，
+  /// 不依赖任何页面渲染。桌面端仍可用原生网页登录，两条路都留着。
   Future<void> _collect() => _run(() async {
     setState(() {
       _libraryPreview = null;
@@ -160,12 +166,29 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
     final request = BackendRequest();
     _request = request;
     final scheme = Theme.of(context).colorScheme;
+
+    String? cookie;
+    if (HomePalette.of(context).eink) {
+      cookie = await FanqieSmsLoginDialog.show(context);
+      if (cookie == null) {
+        // 用户取消登录：不算错误，直接收尾。
+        if (mounted) {
+          setState(() {
+            _captureProgress = null;
+            _message = '已取消登录，未读取番茄书架';
+          });
+        }
+        return;
+      }
+    }
+
     final capture = await _collector.collect(
       request,
       (message) {
         if (mounted) setState(() => _captureProgress = message);
       },
       dark: scheme.brightness == Brightness.dark,
+      cookie: cookie,
       // Read the app-level e-ink flag, not the page's WenkuAppearance: this
       // State sits above the ArchiveFeaturePage/WenkuScope that registers the
       // extension, and the native login page needs the real global setting.
@@ -362,7 +385,11 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
               icon: CupertinoIcons.globe,
               classicIcon: LucideIcons.globe,
               title: '从番茄账号读取',
-              subtitle: '打开官方页面登录，保留本机登录状态',
+              // 墨水屏走手机号验证码登录：那台设备的内嵌浏览器渲染不出
+              // 番茄登录页，网页登录那条路在这里是走不通的。
+              subtitle: HomePalette.of(context).eink
+                  ? '用手机号和短信验证码登录，登录态只留在本机'
+                  : '打开官方页面登录，保留本机登录状态',
               enabled: enabled,
               onPressed: _collect,
             ),
