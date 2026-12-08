@@ -958,6 +958,13 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   void _selectTab(int index) {
     // 只有书架（2）与我的（3）两个 tab；书城与短剧已从本构建移除。
     if (index != 2 && index != 3) return;
+    // 点击响应埋点：墨水屏上「点什么都要等一下」是用户最直接的体感，
+    // 但它在真机上无法靠猜定位。这里记下「点击时刻 → 目标页真正画出来」
+    // 的耗时，分成三段以便区分瓶颈：
+    //   tap→setState   = Dart 侧决策与触发重建
+    //   setState→frame = 该页 layout+paint 的时间
+    // 数字进 app.log（release 也写），用户报慢时可以直接读出来。
+    final tapClock = Stopwatch()..start();
     // 切 tab 是「回到入口」的明确动作：dock 收起时用户够不到它，必须在
     // 这类操作里无条件露出（与 DockAutoHide.reveal 的约定一致）。
     _dockAutoHide.reveal();
@@ -974,12 +981,14 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
         // 已访问过 / eink / 减弱动态效果：目标页已挂载（或不需要动画），
         // 直接切换，不走预挂载帧。
         final from = _currentPage();
+        final beforeSetState = tapClock.elapsedMilliseconds;
         setState(() {
           _index = index;
           _premount = null;
           _visitedTabs.add(index);
         });
         _startPageMotion(from, index);
+        _logTabSwitch(tapClock, beforeSetState, index);
         return;
       }
       // 首次访问：先在静止帧把目标页挂载完（不 Offstage 但 Transform
@@ -1007,6 +1016,23 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// 本构建不做页面切换动画：直接落位到目标页，不启动控制器。
   void _startPageMotion(double from, int index) {
     _pageMotion.value = 1;
+  }
+
+  /// 记录一次切 tab 的耗时：点击 → 重建触发 → 目标页首帧画完。
+  ///
+  /// 分两段写日志（而不是等首帧后合成一条），是因为如果首帧永远等不到，
+  /// 至少还能看到「重建触发了」，从而区分「点了没反应」和「画得慢」。
+  void _logTabSwitch(Stopwatch clock, int beforeSetState, int index) {
+    AppLog.i(
+      'ui',
+      '切到 tab $index：点击→重建 ${beforeSetState}ms',
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppLog.i(
+        'ui',
+        '切到 tab $index：点击→首帧 ${clock.elapsedMilliseconds}ms',
+      );
+    });
   }
 
   /// 当前显示的页码（无动画，恒等于 [_index]）。
@@ -1041,6 +1067,28 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       _onDramaFeatureChanged,
     );
     _startBackend();
+    _prewarmInactiveTab();
+  }
+
+  /// 首屏稳定后把「我的」页提前挂到 Offstage 里备着。
+  ///
+  /// 墨水屏上切 tab 的卡顿几乎全部来自「首次访问要从头构建整页」：MinePage
+  /// 有 500 多行、十几张卡片，Kindle 那种 CPU 要把它们全部 layout 一遍才会
+  /// 出现第一帧，用户看到的就是「点了没反应，一两秒后才跳过去」。
+  ///
+  /// 这里在首屏真正画完之后再把它挂出来（两帧延迟，确保不与首屏抢帧），
+  /// 用户点「我的」时页面已经构建好，只是从 Offstage 翻到前台，几乎瞬时。
+  /// 失败或未挂载就什么都不做——预热是纯优化，不该影响任何功能。
+  void _prewarmInactiveTab() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // 再等一帧：首帧绘制、后端启动的首批回调都挤在这一帧里，预热放到
+      // 下一帧之后再插入，避免把「打开就能看到书架」这件事拖慢。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _visitedTabs.contains(3)) return;
+        setState(() => _visitedTabs.add(3));
+      });
+    });
   }
 
   void _onEinkModeChanged() {
