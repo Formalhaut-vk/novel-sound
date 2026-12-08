@@ -27,7 +27,7 @@ import '../services/fanqie_library_import_service.dart';
 import '../services/linux_platform.dart';
 import '../widgets/app_ui/app_ui_scope.dart';
 import '../widgets/data_transfer_widgets.dart';
-import '../widgets/fanqie_sms_login_dialog.dart';
+import 'fanqie_qr_login_page.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/settings/settings_adaptive.dart';
 import '../widgets/settings/settings_archive_page.dart';
@@ -173,7 +173,10 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
 
     String? cookie;
     if (eink) {
-      cookie = await FanqieSmsLoginDialog.show(context);
+      // 墨水屏改走扫码登录页：它只画一张静态二维码，不依赖对话框的入场
+      // 动画、Overlay 插入和键盘焦点——这三样在全局 TickerMode(false) 下
+      // 反复出问题（短信验证码对话框真机上一直是「只弹输入法、没界面」）。
+      cookie = await FanqieQrLoginPage.show(context);
       if (cookie == null) {
         // 用户取消登录：不算错误，直接收尾。
         if (mounted) {
