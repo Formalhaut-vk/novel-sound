@@ -229,6 +229,14 @@ class _DetailPageState extends State<DetailPage> {
   bool get _isAudio => widget.item.kind == 'audio';
   bool get _isManga => widget.item.kind == 'manga';
   bool get _isBook => widget.item.kind == 'book';
+
+  /// 本构建移除了听书：详情页不再提供「听书」入口。
+  ///
+  /// 听书页本身仍在仓库里（其他构造点共用），但小说详情页不再暴露进入
+  /// 它的按钮——留一个点了就跳到已下线功能的入口，比没有更糟。开关写死
+  /// false，日后要恢复听书只需改这一处。
+  bool get _showListenEntry => false;
+
   String get _contentId => widget.item.seriesId ?? widget.item.id;
   String get _chapterUnit => _isVideo
       ? '集'
@@ -775,7 +783,7 @@ class _DetailPageState extends State<DetailPage> {
               ),
             ),
           ),
-        if (_isBook)
+        if (_isBook && _showListenEntry)
           GlassIconButton(
             key: const Key('detail_action_听书'),
             icon: CupertinoIcons.headphones,
@@ -1281,8 +1289,11 @@ class _DetailPageState extends State<DetailPage> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(child: _desktopWorkspaceListenButton(palette)),
-                const SizedBox(width: 8),
+                // 听书已下线：按钮与它占的间距一起移除。
+                if (_showListenEntry) ...[
+                  Expanded(child: _desktopWorkspaceListenButton(palette)),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(child: _desktopWorkspaceDownloadButton(palette)),
               ],
             ),
@@ -1296,8 +1307,10 @@ class _DetailPageState extends State<DetailPage> {
         SizedBox(width: 204, child: primary),
         if (_isBook) ...[
           const SizedBox(width: 8),
-          _desktopWorkspaceListenButton(palette),
-          const SizedBox(width: 8),
+          if (_showListenEntry) ...[
+            _desktopWorkspaceListenButton(palette),
+            const SizedBox(width: 8),
+          ],
           _desktopWorkspaceDownloadButton(palette),
         ],
       ],
@@ -1564,21 +1577,25 @@ class _DetailPageState extends State<DetailPage> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      key: const Key('detail_listen_button_desktop'),
-                      onPressed: _loading || _allChapters.isEmpty
-                          ? null
-                          : _openListening,
-                      style: detailOutlineButtonStyle(
-                        palette,
-                        minimumSize: const Size.fromHeight(44),
+                  // 听书已下线：整块按钮连同它占的间距一起移除，剩下的
+                  // 下载按钮独占整行，不能再套 Expanded（否则右侧留白）。
+                  if (_showListenEntry) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('detail_listen_button_desktop'),
+                        onPressed: _loading || _allChapters.isEmpty
+                            ? null
+                            : _openListening,
+                        style: detailOutlineButtonStyle(
+                          palette,
+                          minimumSize: const Size.fromHeight(44),
+                        ),
+                        icon: const Icon(LucideIcons.headphones, size: 16),
+                        label: const Text('听书'),
                       ),
-                      icon: const Icon(LucideIcons.headphones, size: 16),
-                      label: const Text('听书'),
                     ),
-                  ),
-                  const SizedBox(width: 8),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: OutlinedButton.icon(
                       key: const Key('detail_download_button_desktop'),
