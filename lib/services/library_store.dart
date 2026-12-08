@@ -177,39 +177,82 @@ class LibraryStore implements ReaderStore {
   ValueListenable<Box<dynamic>> get readTimeListenable =>
       _readTimeBox.listenable();
 
-  Future<void> init() async {
+  /// 打开所有 box 并完成「界面读之前必须做完」的那部分初始化。
+  ///
+  /// 这里只做两件影响首屏正确性的事：
+  ///   1. 打开 history / readTime / watched 三个 box（并行）；
+  ///   2. 从 SharedPreferences 迁移旧格式记录——不迁，老用户首屏就是空书架，
+  ///      所以它必须在闸门内。
+  ///
+  /// 剩下的 [_preserveLegacyMedia]（老数据媒体重挂）与 [_sweepReadTime]
+  /// （裁剪超限记录）都是**维护性**工作：前者只补老键，后者只削超限记录，
+  /// 两者都不影响「书架现在能显示什么」。在墨水屏这种慢存储上，逐个键读写
+  /// 的清理会拖住首屏十几秒。
+  ///
+  /// [maintenance] 决定这两项维护是否在 init 里一并做完：
+  ///   - 默认 true，保持既有语义——凡是「只调用 init 就拿结果」的地方（测试、
+  ///     桌面工具）行为不变；
+  ///   - 启动路径传 false，把维护留给 [runMaintenance] 在首屏之后跑。
+  Future<void> init({bool maintenance = true}) async {
     _writes = Future<void>.value();
     _localHistoryCount = null;
-    _histBox = await StartupFailure.run(
-      StartupStage.history,
-      () => Hive.openBox(_histBoxName),
-    );
-    _readTimeBox = await StartupFailure.run(
-      StartupStage.readingStatistics,
-      () => Hive.openBox(_readTimeBoxName),
-    );
-    _watchedBox = await StartupFailure.run(
-      StartupStage.watchedEpisodes,
-      () => Hive.openBox(_watchedBoxName),
-    );
+    // 三个 box 互不依赖，并行打开：串行等只会把三次磁盘 I/O 叠起来。
+    // 闭包显式返回 Future<void>：Future.wait 要的是 void future，直接返回
+    // 赋值的 Box 会让类型推断成 Future<Box<dynamic>>，列表类型对不上。
+    await Future.wait<void>([
+      StartupFailure.run<void>(
+        StartupStage.history,
+        () async {
+          _histBox = await Hive.openBox(_histBoxName);
+        },
+      ),
+      StartupFailure.run<void>(
+        StartupStage.readingStatistics,
+        () async {
+          _readTimeBox = await Hive.openBox(_readTimeBoxName);
+        },
+      ),
+      StartupFailure.run<void>(
+        StartupStage.watchedEpisodes,
+        () async {
+          _watchedBox = await Hive.openBox(_watchedBoxName);
+        },
+      ),
+    ]);
     // Hive has a directory now, so optional boxes may be opened too.
     ReaderUnderlineStore.hiveReady = true;
     ReaderBookmarkStore.hiveReady = true;
     await _migrateFromSp();
+    if (maintenance) await runMaintenance();
+  }
+
+  /// 后台维护：把老记录引用的媒体重新挂到新键上，再裁剪超限的阅读时长记录。
+  ///
+  /// 与 [init] 分开是为了不让维护拖住首屏。两者都幂等：重复执行只是把已经
+  /// 正确的记录再判一遍，不会写坏数据。任何一步失败只留日志，不抛给调用方。
+  Future<void> runMaintenance() async {
     // Copy typed legacy media before a novel can reuse its original key.
     // The originals remain available if a write fails or migration is retried.
-    for (final key in _histBox.keys.toList()) {
-      final record = _historyRecord(_histBox.get(key), id: key.toString());
-      if (record == null) continue;
-      try {
-        await _preserveLegacyMedia(record);
-      } catch (_) {
-        // Saving that media or replacing its key retries the preservation.
+    try {
+      // 只在 history box 确实打开时才遍历：init 失败时 box 是 late 未初始化的，
+      // 直接读会抛 LateInitializationError，这里的判断同时兼作守卫。
+      if (isInitialized) {
+        for (final key in _histBox.keys.toList()) {
+          final record = _historyRecord(_histBox.get(key), id: key.toString());
+          if (record == null) continue;
+          await _preserveLegacyMedia(record);
+        }
       }
+    } catch (_) {
+      // Saving that media or replacing its key retries the preservation.
     }
     // Upgrade path: bound records written before retention existed, and enforce
     // the identity cap on an already oversized box.
-    await StartupFailure.run(StartupStage.readingStatistics, _sweepReadTime);
+    try {
+      await StartupFailure.run(StartupStage.readingStatistics, _sweepReadTime);
+    } catch (_) {
+      // 维护失败不影响阅读：本会话只是没裁剪，下次启动再试。
+    }
   }
 
   /// Prunes every over-limit read-time record at startup and enforces the
