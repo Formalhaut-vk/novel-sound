@@ -166,9 +166,13 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
     final request = BackendRequest();
     _request = request;
     final scheme = Theme.of(context).colorScheme;
+    // 在第一个 await 之前就把墨水屏标记取出来：登录对话框 await 回来后
+    // context 可能已经失效（页面被 pop），再读 HomePalette.of(context) 就
+    // 跨了 async gap。取值本身与登录结果无关，提前读不影响语义。
+    final eink = HomePalette.of(context).eink;
 
     String? cookie;
-    if (HomePalette.of(context).eink) {
+    if (eink) {
       cookie = await FanqieSmsLoginDialog.show(context);
       if (cookie == null) {
         // 用户取消登录：不算错误，直接收尾。
@@ -192,7 +196,7 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
       // Read the app-level e-ink flag, not the page's WenkuAppearance: this
       // State sits above the ArchiveFeaturePage/WenkuScope that registers the
       // extension, and the native login page needs the real global setting.
-      eink: HomePalette.of(context).eink,
+      eink: eink,
     );
     if (mounted) {
       setState(() {
