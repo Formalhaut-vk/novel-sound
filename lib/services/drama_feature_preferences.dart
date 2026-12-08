@@ -5,7 +5,6 @@ class DramaFeaturePreferences {
   DramaFeaturePreferences._();
 
   static final instance = DramaFeaturePreferences._();
-  static const _key = 'drama_feature_enabled';
 
   /// 本构建只保留小说与漫画：短剧 / 漫剧 / 视频 / 有声漫画 / 听书 一律不放行。
   /// `visible` 恒为 false —— 上游把可见性当总开关，这里直接焊死，
