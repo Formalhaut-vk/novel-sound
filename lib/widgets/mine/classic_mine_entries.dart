@@ -9,6 +9,7 @@ import '../../pages/about_page.dart';
 import '../../pages/cached_books_page.dart';
 import '../../pages/cached_dramas_page.dart';
 import '../../pages/library_backup_page.dart';
+import '../../pages/log_viewer_page.dart';
 import '../home/home_design.dart';
 import '../home/home_shelf.dart';
 import '../home/home_sheet.dart';
@@ -141,6 +142,18 @@ class ClassicMineEntries extends StatelessWidget {
                 ),
             ),
           ],
+          ClassicMineEntryRow(
+            icon: LucideIcons.file_text,
+            label: '运行日志',
+            // 墨水屏上的问题靠肉眼描述很难定位（「点了没反应」到底是没跳转、
+            // 还是跳转了但屏幕没刷新？）。日志页能按 tag 过滤、整段复制、
+            // 导出成 txt，用户直接发出来就能查，不用猜。
+            onTap: () => _push(
+              context,
+              const LogViewerPage(),
+              label: '运行日志',
+            ),
+          ),
           ClassicMineEntryRow(
             icon: LucideIcons.info,
             label: '关于',
