@@ -28,6 +28,7 @@ class FanqieSmsLoginDialog extends StatefulWidget {
 class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
   final _phone = TextEditingController();
   final _code = TextEditingController();
+  final _codeFocus = FocusNode();
   final _login = FanqieSmsLogin();
 
   bool _sending = false;
@@ -40,19 +41,29 @@ class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
   void dispose() {
     _phone.dispose();
     _code.dispose();
+    _codeFocus.dispose();
     _login.dispose();
     super.dispose();
   }
 
+  /// 重发倒计时。
+  ///
+  /// 刻意不每秒刷新：墨水屏每秒整块重绘一次文案会留下残影，而且用户真正
+  /// 需要知道的只是「什么时候能再点」。所以只在 60 → 30 → 10 → 5 → 0 这些
+  /// 节点变一次，其余时间屏上的数字不变，不产生重绘。
   void _startCountdown() {
-    setState(() => _countdown = 60);
+    int remaining = 60;
+    setState(() => _countdown = remaining);
     void tick() {
       if (!mounted) return;
-      setState(() {
-        _countdown -= 1;
-        if (_countdown <= 0) _countdown = 0;
-      });
-      if (_countdown > 0) {
+      remaining -= 1;
+      // 只在关键节点重绘（见上面的注释）：30 / 10 / 5..0 每秒刷一次，
+      // 其余时间屏上数字不变，也就不刷新。
+      final shouldRepaint = remaining == 30 || remaining == 10 || remaining <= 5;
+      if (shouldRepaint && remaining >= 0) {
+        setState(() => _countdown = remaining);
+      }
+      if (remaining > 0) {
         Future.delayed(const Duration(seconds: 1), tick);
       }
     }
@@ -66,6 +77,10 @@ class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
       setState(() => _error = '请输入手机号');
       return;
     }
+    if (!FanqieSmsLogin.isValidPhone(phone)) {
+      setState(() => _error = '请输入正确的 11 位手机号');
+      return;
+    }
     setState(() {
       _sending = true;
       _error = null;
@@ -74,20 +89,34 @@ class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
     if (!mounted) return;
     setState(() {
       _sending = false;
-      if (ok) {
-        _codeSent = true;
-        _startCountdown();
-      } else {
-        _error = _login.lastError ?? '验证码发送失败';
-      }
+      if (ok) _codeSent = true;
+      if (!ok) _error = _login.lastError ?? '验证码发送失败';
     });
+    if (ok) {
+      // 倒计时必须在 setState 回调之外启动：它自己也要 setState，嵌套调用
+      // 会触发 Flutter 的「setState() called during build」断言。
+      _startCountdown();
+      // 验证码发出后直接把焦点交给验证码框：用户下一步必然是输入那
+      // 6 位数字，在墨水屏上多一次点击、多一次整屏刷新都不划算。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _codeFocus.requestFocus();
+      });
+    }
   }
 
   Future<void> _submit() async {
+    // 防重入：onSubmitted 与「登录」按钮都可能触发，键盘回车连按会发出
+    // 两次请求，第二次必然因验证码已消耗而失败，把用户刚成功的登录覆盖
+    // 成一条红字错误。
+    if (_submitting || _sending) return;
     final phone = _phone.text.trim();
     final code = _code.text.trim();
     if (phone.isEmpty || code.isEmpty) {
       setState(() => _error = '请填写手机号和验证码');
+      return;
+    }
+    if (!RegExp(r'^\d{4,6}$').hasMatch(code)) {
+      setState(() => _error = '请输入短信里的 4-6 位验证码');
       return;
     }
     setState(() {
@@ -101,6 +130,12 @@ class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
         _submitting = false;
         _error = _login.lastError ?? '登录失败';
       });
+      // 验证码错/过期：把输入框全选，用户直接覆盖输入即可，不用长按删除。
+      _codeFocus.requestFocus();
+      _code.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _code.text.length,
+      );
       return;
     }
     Navigator.of(context).pop(_login.cookie);
@@ -162,10 +197,18 @@ class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
                   Expanded(
                     child: TextField(
                       controller: _code,
+                      focusNode: _codeFocus,
                       keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      // 输满 6 位直接提交：验证码固定 6 位，省掉一次点「登录」，
+                      // 在墨水屏上就是省掉一次整屏刷新。
+                      onSubmitted: (_) => _submit(),
                       style: TextStyle(color: ink, fontSize: 17),
                       decoration: InputDecoration(
                         labelText: '短信验证码',
+                        // '' 让框架不画右下角的 "n/6" 计数器：它在墨水屏上会
+                        // 一直占着屏，每次输入都触发一次多余的重绘。
+                        counterText: '',
                         labelStyle: TextStyle(
                           color: eink ? Colors.black : scheme.onSurfaceVariant,
                         ),
