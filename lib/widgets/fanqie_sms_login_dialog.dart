@@ -17,7 +17,19 @@ class FanqieSmsLoginDialog extends StatefulWidget {
       showDialog<String>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => const FanqieSmsLoginDialog(),
+        builder: (dialogContext) {
+          // 墨水屏专版全局 TickerMode(enabled: false) 会停掉所有 ticker，
+          // 连 showDialog 的入场动画也一起冻在起始帧——对话框停在
+          // opacity 0 / scale 0.9，用户看到的只有被 autofocus 唤起的输入法，
+          // 对话框本体完全不可见（真机反馈：「点了没 UI，只弹出输入法」）。
+          //
+          // 这里给对话框自己的子树重新打开 ticker：入场只需几百毫秒，
+          // 完成后就不再排帧，不会留下残影；但能保证它真的「出现」。
+          return TickerMode(
+            enabled: true,
+            child: const FanqieSmsLoginDialog(),
+          );
+        },
       );
 
   @override
@@ -27,6 +39,7 @@ class FanqieSmsLoginDialog extends StatefulWidget {
 class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
   final _phone = TextEditingController();
   final _code = TextEditingController();
+  final _phoneFocus = FocusNode();
   final _codeFocus = FocusNode();
   final _login = FanqieSmsLogin();
 
@@ -37,9 +50,29 @@ class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _focusPhone();
+  }
+
+  /// 对话框画出来之后再聚焦手机号输入框。
+  ///
+  /// 两帧延迟：第一帧完成对话框的入场布局，第二帧再要焦点，键盘才不会
+  /// 抢在对话框出现之前把屏幕顶走。墨水屏上键盘一弹就是一次整屏重排，
+  /// 顺序错了用户看到的就是「空的 + 键盘」。
+  void _focusPhone() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _phoneFocus.requestFocus();
+      });
+    });
+  }
+
+  @override
   void dispose() {
     _phone.dispose();
     _code.dispose();
+    _phoneFocus.dispose();
     _codeFocus.dispose();
     _login.dispose();
     super.dispose();
@@ -150,6 +183,10 @@ class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
 
     return AlertDialog(
       backgroundColor: canvas,
+      // 墨水屏设备屏幕小、键盘又弹得高，内容整列很容易超出可用高度。
+      // scrollable 让 AlertDialog 内部用可滚动的容器托住内容，而不是
+      // 直接 overflow 报黄黑条（真机上黄黑条比看不见更糟）。
+      scrollable: true,
       title: Text(
         '番茄账号登录',
         style: TextStyle(color: ink, fontSize: 19, fontWeight: FontWeight.w700),
@@ -171,8 +208,12 @@ class _FanqieSmsLoginDialogState extends State<FanqieSmsLoginDialog> {
             const SizedBox(height: 16),
             TextField(
               controller: _phone,
+              focusNode: _phoneFocus,
               keyboardType: TextInputType.phone,
-              autofocus: true,
+              // 不用 autofocus：它会在对话框入场动画还没走完时就抢焦点唤起
+              // 键盘，墨水屏上键盘又大，直接把还没画出来的对话框顶掉。
+              // 改成进场后由 [_focusPhone] 延迟聚焦（见 initState）。
+              autofocus: false,
               style: TextStyle(color: ink, fontSize: 17),
               decoration: InputDecoration(
                 labelText: '手机号',
