@@ -7,27 +7,8 @@ on:
         required: true
         type: string
         default: master
-  push:
-    branches: [master, macos]
-    paths:
-      - 'lib/**'
-      - 'macos/**'
-      - 'prebuilt/core/**'
-      - 'native/**'
-      - 'pubspec.*'
-      - 'scripts/*macos*'
-      - 'scripts/prepare_core.cjs'
-      - '.github/workflows/macos.yml'
-  pull_request:
-    paths:
-      - 'lib/**'
-      - 'macos/**'
-      - 'prebuilt/core/**'
-      - 'native/**'
-      - 'pubspec.*'
-      - 'scripts/*macos*'
-      - 'scripts/prepare_core.cjs'
-      - '.github/workflows/macos.yml'
+  # 墨水屏专版只交付 Android APK：macOS 包不再随推送/PR 自动构建
+  # （上面的 workflow_dispatch 保留，供手动出包）。
 permissions:
   contents: read
 concurrency:
