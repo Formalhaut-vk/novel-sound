@@ -67,7 +67,7 @@ class AboutPage extends StatelessWidget {
         const _AboutHeading(),
         const SizedBox(height: 16),
         Text(
-          '什锦铺把小说、短剧、漫剧、漫画和听书聚到一起。'
+          '什锦铺把小说和漫画聚到一起。'
           '所有签名与解密都在你的手机本地完成，不依赖第三方服务。',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: mobile ? palette.muted : scheme.onSurfaceVariant,
@@ -448,7 +448,7 @@ class _AboutHeading extends StatelessWidget {
         if (isWindowsDesktop) ...[
           const SizedBox(height: 6),
           AppText(
-            '小说 / 短剧 / 漫剧 / 漫画 / 听书聚合客户端',
+            '小说 / 漫画聚合客户端',
             textAlign: TextAlign.center,
             style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
           ),
