@@ -1,5 +1,6 @@
 // Legacy presentation from issue #288, fqapp-backup@f329399.
 // Reads the current application stores; no legacy data or networking is copied.
+import '../../services/nav_probe.dart';
 import '../../services/drama_feature_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -47,7 +48,11 @@ class ClassicMinePrimaryTools extends StatelessWidget {
               child: _PrimaryTool(
                 icon: LucideIcons.archive_restore,
                 label: '备份与导入',
-                onTap: () => _push(context, const LibraryBackupPage()),
+                onTap: () => _push(
+                  context,
+                  const LibraryBackupPage(),
+                  label: '备份与导入',
+                ),
               ),
             ),
           ],
@@ -129,13 +134,17 @@ class ClassicMineEntries extends StatelessWidget {
             ClassicMineEntryRow(
               icon: LucideIcons.archive_restore,
               label: '备份与导入',
-              onTap: () => _push(context, const LibraryBackupPage()),
+              onTap: () => _push(
+                  context,
+                  const LibraryBackupPage(),
+                  label: '备份与导入',
+                ),
             ),
           ],
           ClassicMineEntryRow(
             icon: LucideIcons.info,
             label: '关于',
-            onTap: () => _push(context, const AboutPage()),
+            onTap: () => _push(context, const AboutPage(), label: '关于'),
           ),
         ],
       ),
@@ -143,8 +152,17 @@ class ClassicMineEntries extends StatelessWidget {
   }
 }
 
-void _push(BuildContext context, Widget page) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+void _push(BuildContext context, Widget page, {String? label}) {
+  // 走带计时的导航：墨水屏设备上「点了很久才有反应」需要区分是点击延迟、
+  // 路由插入开销，还是目标页构建太慢。见 [pushProbed]。
+  final clock = startTapClock();
+  pushProbed(
+    context,
+    MaterialPageRoute<void>(builder: (_) => page),
+    label: label ?? page.runtimeType.toString(),
+    clock: clock,
+  );
+}
 
 /// 小说离线缓存和短剧离线缓存是两套存储，各自有管理页；这里只做分流。
 Future<void> _showCacheChoices(BuildContext context) async {
