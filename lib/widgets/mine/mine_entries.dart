@@ -6,6 +6,7 @@ import '../../pages/about_page.dart';
 import '../../pages/cached_books_page.dart';
 import '../../pages/cached_dramas_page.dart';
 import '../../pages/library_backup_page.dart';
+import '../../pages/log_viewer_page.dart';
 import '../../pages/settings_page.dart';
 import '../../services/app_style_tokens.dart';
 import '../../services/nav_probe.dart';
@@ -58,6 +59,17 @@ class MineEntries extends StatelessWidget {
           subtitle: '版本与应用信息',
           icon: CupertinoIcons.info_circle,
           onTap: () => _push(context, const AboutPage()),
+        ),
+        SizedBox(height: style.entryGap),
+        FeatureEntry(
+          title: '运行日志',
+          subtitle: '按标签筛选，复制或导出用于排查',
+          icon: CupertinoIcons.doc_text,
+          onTap: () => _push(
+            context,
+            const LogViewerPage(),
+            label: '运行日志',
+          ),
         ),
       ],
     );
