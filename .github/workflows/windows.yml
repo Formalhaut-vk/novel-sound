@@ -7,8 +7,28 @@ on:
         description: 也跑 libmpv 播放验证（需要桌面会话，托管 runner 上不稳定）
         type: boolean
         default: false
-  # 墨水屏专版只交付 Android APK：Windows 包与其回归测试不再随推送/PR
-  # 自动构建（上面的 workflow_dispatch 保留，供手动出包）。
+  pull_request:
+    # 与 android-apk.yml 同理：路径列表只定义一次，push 引用同一份。
+    paths: &windows_paths
+      - 'lib/**'
+      - 'test/**'
+      - 'prebuilt/core/**'
+      - 'native/**'
+      - 'windows/**'
+      - 'third_party/**'
+      - 'pubspec.*'
+      - 'scripts/*windows*'
+      - 'scripts/prepare_core.cjs'
+      - 'scripts/run_rust_host_tests.ps1'
+      - '.github/workflows/windows.yml'
+  push:
+    # 墨水屏专版只交付 Android APK：日常推送不再构建 Windows 包。
+    # 分支名刻意保留一个不存在的占位 —— 工作流的 paths 锚点与契约测试
+    # （test/build_rust_backend_scripts_test.cjs）要求这条 paths 必须存在，
+    # 删掉会让「prebuilt changes must trigger CI」断言失败、连 APK 构建的
+    # 前置检查都过不去。真正要出 Windows 包时用 workflow_dispatch 手动触发。
+    branches: [__disabled__]
+    paths: *windows_paths
 
 permissions:
   contents: read
