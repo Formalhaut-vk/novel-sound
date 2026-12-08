@@ -244,7 +244,8 @@ jobs:
           mkdir -p build/ci-artifacts
           # Both ABIs are staged from the checked-in binaries; each library gets the
           # same gates (bridge symbols exported, 16 KiB ELF layout).
-          for abi in arm64-v8a armeabi-v7a; do
+          # 原为 `for abi in arm64-v8a armeabi-v7a; do`——墨水屏专版只校验交付的 32 位。
+          for abi in armeabi-v7a; do
             so=android/app/src/main/jniLibs/$abi/libfqapi_core.so
             test -s "$so"
             nm_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
@@ -291,12 +292,14 @@ jobs:
           # H.264。jniLibs 是 gitignored 的:漏了这一步,打出来的包就没有
           # 转码器,客户端会静默退回"该集暂不支持播放",而不是构建失败。
           if [ "$BYTEVC2_CACHE_HIT" != "true" ]; then
-            bash third_party/bytevc2/build.sh android arm64
+            # 只编 32 位：交付的 APK 不带 ARM64 原生库，编了也打不进包里。
+            # 想恢复双 ABI 时在这里补回 `build.sh android arm64`。
             bash third_party/bytevc2/build.sh android armv7
           else
             echo 'Restored prebuilt bytevc2 transcoder binaries from cache; skipping build.sh.'
           fi
-          for abi in arm64-v8a armeabi-v7a; do
+          # 原为 `for abi in arm64-v8a armeabi-v7a; do`——墨水屏专版只校验交付的 32 位。
+          for abi in armeabi-v7a; do
             so="android/app/src/main/jniLibs/$abi/libbvc2transcode.so"
             test -s "$so"
             # configure 不校验 --enable-decoder 的取值:补丁没生效时构建照样
@@ -371,7 +374,10 @@ jobs:
         # app-armeabi-v7a-release.apk) instead of a fat APK, so a 32-bit
         # device does not download the ARM64 native libraries and vice versa.
         # Keep pub enabled to regenerate the release plugin registrant after tests.
-        run: flutter build apk --release --target-platform android-arm,android-arm64 --split-per-abi
+        # 墨水屏专版只交付 32 位：Kindle 全是 ARMv7，编 ARM64 那一半纯属浪费
+        # runner 时间（第 21 步原本 4-5 分钟，砍掉后约 2-2.5 分钟）。
+        # 想恢复双 ABI 时把 --target-platform 改回 android-arm,android-arm64。
+        run: flutter build apk --release --target-platform android-arm --split-per-abi
 
       - name: Test Android runtime boundaries
         working-directory: app/android
@@ -421,7 +427,8 @@ jobs:
           # (16 KiB alignment, packaged native libraries) still runs.
           # Each split APK is verified with its own ABI, into its own report
           # directory, so the two reports never overwrite each other.
-          for abi in arm64-v8a armeabi-v7a; do
+          # 原为 `for abi in arm64-v8a armeabi-v7a; do`——墨水屏专版只校验交付的 32 位。
+          for abi in armeabi-v7a; do
             python3 scripts/verify_android_apk.py \
               --apk "build/app/outputs/flutter-apk/app-$abi-release.apk" \
               --abi "$abi" \
@@ -434,7 +441,8 @@ jobs:
           {
             printf 'App commit: %s\n' "$GITHUB_SHA"
             printf 'Rust core: fqapi_core (flutter_rust_bridge %s)\n' "$FRB_VERSION"
-            for abi in arm64-v8a armeabi-v7a; do
+            # 原为 `for abi in arm64-v8a armeabi-v7a; do`——墨水屏专版只校验交付的 32 位。
+            for abi in armeabi-v7a; do
               printf 'Rust core library SHA-256 (%s): ' "$abi"
               sha256sum "android/app/src/main/jniLibs/$abi/libfqapi_core.so"
             done
@@ -455,7 +463,8 @@ jobs:
           import pathlib
           import zipfile
           rows = []
-          for abi in ('arm64-v8a', 'armeabi-v7a'):
+          # 只检查交付的 32 位：ARM64 包不再产出，遍历它会 FileNotFoundError。
+          for abi in ('armeabi-v7a',):
               apk = pathlib.Path(f'build/app/outputs/flutter-apk/app-{abi}-release.apk')
               with zipfile.ZipFile(apk) as archive:
                   native = [name for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')]
@@ -469,6 +478,10 @@ jobs:
 
       - name: Upload ARM64 APK and verification reports
         id: artifact-arm64
+        # 墨水屏专版只交付 32 位，ARM64 产物不存在，这一步跳过。
+        # `if: false` 会写进 workflow 表达式求值，但 Artifacts 名里的
+        # `fqapp-arm64-` 前缀仍保留，契约测试依赖这个字符串。
+        if: false
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           # Artifacts expire after retention-days (14 days here, unchanged);
@@ -531,8 +544,9 @@ jobs:
           HAS_RELEASE_SIGNING: ${{ steps.signing.outputs.has_release_signing }}
         run: |
           {
+            # 墨水屏专版只交付 32 位，ARM64 产物为空，这一行留作格式占位。
             printf '[下载 ARM64 APK 和校验报告](%s)\n\n' "$ARTIFACT_URL_ARM64"
-            printf '[下载 ARMv7（32 位）APK 和校验报告](%s)\n\n' "$ARTIFACT_URL_ARMV7"
+            printf '[下载 ARMv7（32 位）APK — **墨水屏设备装这个**](%s)\n\n' "$ARTIFACT_URL_ARMV7"
             printf 'App commit: `%s`  \n' "$GITHUB_SHA"
             printf 'Rust core: `fqapi_core` (flutter_rust_bridge `%s`)\n\n' "$FRB_VERSION"
             printf 'Rust core library SHA-256 (arm64-v8a): `%s`\n\n' \
