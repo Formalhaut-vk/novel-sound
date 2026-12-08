@@ -57,6 +57,9 @@ dependencies:
   connectivity_plus: ^7.3.1
   image: ^4.12.0
   flutter_svg: ^2.3.0
+  # 番茄扫码登录要在设备上直接画二维码。qr_flutter 是纯 Dart（无原生依赖），
+  # 墨水屏上稳定；不用 webview 渲染图片，省一次网络往返。
+  qr_flutter: ^4.1.0
   media_kit: 1.2.6
   media_kit_video: 2.0.1
   # 按平台显式声明 libmpv；umbrella 包会额外带入 Android 播放库（APK 多出 ~11 MB）。
