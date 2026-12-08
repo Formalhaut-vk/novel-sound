@@ -1,5 +1,6 @@
 import java.io.DataInputStream
 import java.io.IOException
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -42,7 +43,7 @@ if (!keystoreProperties.containsKey("storeFile") &&
     // The file is base64 so it survives git's text handling; decode it next to
     // the source so Gradle can point at a real keystore path.
     fallbackKeystoreB64.inputStream().use { input ->
-        val decoded = java.util.Base64.getMimeDecoder().decode(input.readBytes())
+        val decoded = Base64.getMimeDecoder().decode(input.readBytes())
         fallbackKeystore.parentFile.mkdirs()
         fallbackKeystore.writeBytes(decoded)
     }
@@ -150,17 +151,18 @@ android {
         }
         if (hasReleaseSigning) {
             create("release") {
-                // An absolute path (the in-repo fallback) must not be re-resolved
-                // against rootProject; a relative one still resolves there.
-                storeFile = file(releaseStoreFile!!)
+                // The in-repo fallback hands over an absolute path; the upstream
+                // CI secret does too ($RUNNER_TEMP). Resolve an absolute path
+                // as-is and only resolve a relative one against rootProject.
+                val storePath = releaseStoreFile!!
+                storeFile = if (storePath.startsWith("/")) file(storePath) else rootProject.file(storePath)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
                 // The in-repo fallback identity is a PKCS12 store; the upstream
-                // release keystore is a JKS. Gradle infers the type from the
-                // extension, but state it explicitly rather than relying on
-                // that inference -- and keep the upstream path on its own type.
-                storeType = if (releaseStoreFile!!.endsWith(".p12")) "PKCS12" else "JKS"
+                // release keystore is a JKS. State it explicitly rather than
+                // relying on Gradle's extension inference.
+                storeType = if (storePath.endsWith(".p12")) "PKCS12" else "JKS"
                 // minSdk is 24, so V2 alone installs on every supported device;
                 // V1 stays enabled because some OEM installers on Android 7
                 // still verify it.
