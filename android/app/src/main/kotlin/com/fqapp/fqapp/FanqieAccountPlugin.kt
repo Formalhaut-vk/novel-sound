@@ -9,12 +9,14 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -166,12 +168,14 @@ class FanqieAccountPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCa
             // WebChromeClient 是登录页能用的关键：没有它，验证码 iframe
             // 弹窗（window.open）拿不到 WebView，页面上就是一块空白。
             webChromeClient = object : android.webkit.WebChromeClient() {
+                // 签名必须是 onCreateWindow(WebView!, Boolean, Boolean,
+                // Message!) —— compileSdk 下只有 4 个参数，没有单独的
+                // `request` 参数。写成 5 个会报 "overrides nothing"。
                 override fun onCreateWindow(
                     view: WebView,
-                    request: Boolean,
                     isDialog: Boolean,
                     isUserGesture: Boolean,
-                    resultMsg: android.os.Message?
+                    resultMsg: Message
                 ): Boolean {
                     val child = WebView(activity)
                     child.settings.javaScriptEnabled = true
@@ -252,7 +256,10 @@ class FanqieAccountPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCa
 
                 // 渲染进程被杀（Kindle 内存小，登录页很容易触发）。
                 // 不接住的话 WebView 会永久白屏，连重试都做不到。
-                override fun onRenderProcessGone(view: WebView, detail: android.webkit.WebViewRenderProcessDetails?): Boolean {
+                // 类名是 RenderProcessGoneDetail（单数 Detail）。写成
+                // WebViewRenderProcessDetails 会同时报 "overrides nothing"
+                // 与 "Unresolved reference"，整包 Java/Kotlin 编译直接失败。
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
                     progress.visibility = View.GONE
                     hint.text = "页面渲染进程已退出（内存不足）。请返回后重试。"
                     return true
