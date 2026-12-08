@@ -687,6 +687,7 @@ class _CancellingCaptureService extends FanqieLibraryCaptureService {
     void Function(String) progress, {
     bool? dark,
     bool eink = false,
+    String? cookie,
   }) async {
     collectCalls++;
     progress('正在读取书架列表…');
