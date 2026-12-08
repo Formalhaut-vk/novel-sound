@@ -9,12 +9,13 @@
 //   3. **状态文案代替转圈**。墨水屏上旋转的 CircularProgressIndicator 又慢
 //      又留残影，这里用几行会变化的文字表达「等待扫码 / 已扫码待确认 /
 //      成功 / 失败」，只在状态真的变了才 setState 重绘。
-//   4. 二维码用 qr_flutter 本地生成（纯 Dart），不走网络图片。
+//   4. 服务端直接返回 base64 PNG，这里解码成字节流交给 Image.memory 画。
+//      比本地 QR 编码器简单得多，也少一个依赖。
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../services/app_log.dart';
 import '../services/fanqie_qr_login_service.dart';
@@ -157,7 +158,7 @@ class _FanqieQrLoginPageState extends State<FanqieQrLoginPage> {
   Widget _statusLine(HomePalette palette, Color ink) {
     final text = switch (_stage) {
       _Stage.loading => '正在获取二维码…',
-      _Stage.waiting => '请用番茄小说或抖音 App 扫码',
+      _Stage.waiting => '请用抖音 App 扫码',
       _Stage.scanned => '已扫码，请在手机上点「确认登录」',
       _Stage.failed => _error ?? '登录失败',
     };
@@ -197,32 +198,34 @@ class _FanqieQrLoginPageState extends State<FanqieQrLoginPage> {
                   style: TextStyle(color: ink, fontSize: 15),
                 ),
               )
-            : QrImageView(
-                data: code.content,
-                version: QrVersions.auto,
-                size: size,
-                backgroundColor: Colors.white,
-                // 纯黑白：墨水屏只有两种颜色，灰度会变成噪点。
-                eyeStyle: const QrEyeStyle(
-                  eyeShape: QrEyeShape.square,
-                  color: Colors.black,
+            : Image.memory(
+                Uint8List.fromList(code.imageBytes),
+                width: size,
+                height: size,
+                // 二维码本身就是纯黑白位图；关掉滤波，让每个模块保持硬边，
+                // 墨水屏放大时不会糊成一团灰。
+                filterQuality: FilterQuality.none,
+                gaplessPlayback: true,
+                // 图片解码完成不会触发动画，是墨水屏最安全的画法。
+                errorBuilder: (_, _, _) => Center(
+                  child: Text(
+                    '二维码显示失败',
+                    style: TextStyle(color: ink, fontSize: 15),
+                  ),
                 ),
-                dataModuleStyle: const QrDataModuleStyle(
-                  dataModuleShape: QrDataModuleShape.square,
-                  color: Colors.black,
-                ),
-                // 关闭内嵌动画（qr_flutter 默认无动画，这里显式说明意图）。
-                gapless: true,
               ),
       ),
     );
   }
 
   Widget _steps(Color ink) {
-    const lines = [
-      '1. 打开手机上的番茄小说 App（或抖音）',
-      '2. 点右上角「+」→「扫一扫」',
-      '3. 对准上面的二维码，然后在手机上确认登录',
+    // 服务端明确要求用「抖音 App」扫码验证（番茄自己的扫码入口不一定有），
+    // 所以把抖音放第一位，番茄小说作为备选。
+    final lines = <String>[
+      '1. 打开手机上的抖音 App（番茄小说也行）',
+      '2. 点右上角「扫一扫」',
+      '3. 对准上面的二维码，然后在手机上点「确认登录」',
+      if (_code?.hint case final hint? when hint.isNotEmpty) '提示：$hint',
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
