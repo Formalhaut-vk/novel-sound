@@ -8,6 +8,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../pages/about_page.dart';
 import '../../pages/cached_books_page.dart';
 import '../../pages/cached_dramas_page.dart';
+import '../../pages/fanqie_qr_login_page.dart';
 import '../../pages/library_backup_page.dart';
 import '../../pages/log_viewer_page.dart';
 import '../home/home_design.dart';
@@ -42,6 +43,21 @@ class ClassicMinePrimaryTools extends StatelessWidget {
                 icon: LucideIcons.hard_drive_download,
                 label: '离线缓存',
                 onTap: () => _showCacheChoices(context),
+              ),
+            ),
+            Container(width: 0.8, height: 24, color: palette.line),
+            Expanded(
+              child: _PrimaryTool(
+                icon: LucideIcons.qr_code,
+                label: '番茄登录',
+                // 提到最外层：墨水屏上「番茄登录」是最高频的入口，原来藏在
+                // 「备份与导入」里的二级页面，多点两次、每点一次都是一次整屏
+                // 刷新。扫码登录不依赖对话框/键盘，本身就是为墨水屏设计的路径。
+                onTap: () => _push(
+                  context,
+                  const FanqieQrLoginPage(),
+                  label: '番茄登录',
+                ),
               ),
             ),
             Container(width: 0.8, height: 24, color: palette.line),
