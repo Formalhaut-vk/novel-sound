@@ -6,21 +6,9 @@ on:
         description: 'Exact release commit selected by release.yml'
         required: true
         type: string
+  # 墨水屏专版只交付 Android APK：iOS 包不再随推送/PR 自动构建，
+  # 保留 workflow_dispatch 供手动出包。
   workflow_dispatch:
-  push:
-    branches: [master]
-    paths: &ios_paths
-      - 'lib/**'
-      - 'ios/**'
-      - 'assets/**'
-      - 'third_party/**'
-      - 'prebuilt/core/**'
-      - 'pubspec.*'
-      - 'scripts/*ios*'
-      - 'scripts/prepare_core.cjs'
-      - '.github/workflows/ios.yml'
-  pull_request:
-    paths: *ios_paths
 permissions:
   contents: read
 concurrency:
