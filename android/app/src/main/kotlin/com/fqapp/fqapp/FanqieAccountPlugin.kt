@@ -140,6 +140,69 @@ class FanqieAccountPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCa
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.setSupportMultipleWindows(false)
+
+            // 墨水屏（Kindle）的 WebView 是裁剪过的 Silk 引擎，不是完整
+            // Chromium：默认 UA 里的 "; wv" 会让番茄判定为应用内置浏览器，
+            // 返回一个依赖多窗口 / 弹窗的精简登录页，而该页面的验证码正是
+            // 靠 window.open 弹出的 —— 配上下面的 WebChromeClient 才能渲染。
+            // 换成桌面 Chrome UA 则走完整版登录页，兼容性最好。
+            settings.userAgentString = buildString {
+                append("Mozilla/5.0 (Linux; Android 7.1.2; KFJWI Build/NS6301) ")
+                append("AppleWebKit/537.36 (KHTML, like Gecko) ")
+                append("Chrome/120.0.0.0 Safari/537.36")
+            }
+            // 验证码 / 第三方验证控件在旧引擎上常靠这些开关才工作。
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.loadsImagesAutomatically = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.setGeolocationEnabled(false)
+            settings.allowFileAccessFromFileURLs = false
+            settings.allowUniversalAccessFromFileURLs = false
+            // 老引擎不支持（或默认关闭）这两个 API，但新版登录页会调用。
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = false
+            }
+
+            // WebChromeClient 是登录页能用的关键：没有它，验证码 iframe
+            // 弹窗（window.open）拿不到 WebView，页面上就是一块空白。
+            webChromeClient = object : android.webkit.WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView,
+                    request: Boolean,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?
+                ): Boolean {
+                    val child = WebView(activity)
+                    child.settings.javaScriptEnabled = true
+                    child.settings.domStorageEnabled = true
+                    child.settings.userAgentString = settings.userAgentString
+                    child.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            v: WebView, req: WebResourceRequest
+                        ): Boolean {
+                            val url = req.url
+                            if (allowed(url)) {
+                                v.loadUrl(url.toString())
+                            }
+                            return true
+                        }
+                        @Deprecated("Used by Android 7 WebView implementations")
+                        override fun shouldOverrideUrlLoading(v: WebView, url: String): Boolean {
+                            val parsed = Uri.parse(url)
+                            if (allowed(parsed)) v.loadUrl(url)
+                            return true
+                        }
+                    }
+                    (resultMsg?.obj as? WebView.WebViewTransport)?.webView = child
+                    resultMsg?.sendToTarget()
+                    return true
+                }
+                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    progress.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
+                }
+            }
+
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     !allowed(request.url)
@@ -156,6 +219,43 @@ class FanqieAccountPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCa
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                     handler.cancel(); progress.visibility = View.GONE
                     hint.text = "官方页面安全连接失败，请返回后重试。"
+                }
+
+                // 没有错误回调时，Kindle 上的一次失败加载就是纯白屏，
+                // 用户既看不到原因也拿不到诊断信息。这里把失败原因直接
+                // 显示到提示行上——墨水屏上这点文字比任何日志都有用。
+                override fun onReceivedError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    error: android.webkit.WebResourceError
+                ) {
+                    if (!request.isForMainFrame) return
+                    progress.visibility = View.GONE
+                    val code = error.errorCode
+                    val desc = if (code == ERROR_HOST_LOOKUP ||
+                        code == ERROR_CONNECT ||
+                        code == ERROR_TIMEOUT
+                    ) "网络不可达（$code）" else "加载失败（$code）"
+                    hint.text = "官方页面$desc。可返回后重试，或改用「从历史文件导入」。"
+                }
+
+                @Deprecated("Used by Android 7 WebView implementations")
+                override fun onReceivedError(
+                    view: WebView,
+                    errorCode: Int,
+                    description: String,
+                    failingUrl: String?
+                ) {
+                    progress.visibility = View.GONE
+                    hint.text = "官方页面加载失败（$errorCode）。可返回后重试，或改用「从历史文件导入」。"
+                }
+
+                // 渲染进程被杀（Kindle 内存小，登录页很容易触发）。
+                // 不接住的话 WebView 会永久白屏，连重试都做不到。
+                override fun onRenderProcessGone(view: WebView, detail: android.webkit.WebViewRenderProcessDetails?): Boolean {
+                    progress.visibility = View.GONE
+                    hint.text = "页面渲染进程已退出（内存不足）。请返回后重试。"
+                    return true
                 }
             }
         }
@@ -259,7 +359,32 @@ class FanqieAccountPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCa
     private fun allowed(uri: Uri): Boolean {
         val host = uri.host.orEmpty().lowercase()
         return uri.scheme == "https" && uri.userInfo == null &&
-            listOf("fanqienovel.com", "snssdk.com", "bytedance.com", "zijieapi.com").any {
+            listOf(
+                // 登录主站与账号体系。
+                "fanqienovel.com",
+                "snssdk.com",
+                "bytedance.com",
+                "zijieapi.com",
+                // 登录流程实际会跳到这些域：短信验证码 / 风控 / 图形验证 /
+                // 静态资源 / 账号中心。白名单漏掉任何一个，导航就会被
+                // shouldOverrideUrlLoading 拦下，页面永远停在半路。
+                "volces.com",
+                "volccdn.com",
+                "byteimg.com",
+                "bytecdn.cn",
+                "pstatp.com",
+                "ibytedtos.com",
+                "bytedapm.com",
+                "toutiao.com",
+                "ixigua.com",
+                "douyin.com",
+                "feishu.cn",
+                "larkoffice.com",
+                "sso.bytedance.com",
+                "verify.snssdk.com",
+                "captcha.snssdk.com",
+                "verify.zijieapi.com",
+            ).any {
                 host == it || host.endsWith(".$it")
             }
     }
