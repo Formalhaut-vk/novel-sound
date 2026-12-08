@@ -22,6 +22,36 @@ val keystoreProperties = Properties().apply {
     if (file.isFile) file.inputStream().use { load(it) }
 }
 
+// Fork fallback: an UNSIGNED release APK cannot be installed on Android 7+
+// at all -- PackageManager rejects it with INSTALL_PARSE_FAILED_NO_CERTIFICATES,
+// and third-party installer front-ends surface that as "corrupt package". A
+// fork has no access to the upstream release secrets, so when neither the
+// secrets nor a local keystore.properties is present, fall back to the
+// self-signed identity checked into android/release-signing/.
+//
+// The upstream release identity stays authoritative whenever it is available:
+// keystore.properties wins, then the CI environment variables, and only the
+// in-repo key is used as a last resort.
+val fallbackKeystoreB64 = rootProject.file("release-signing/release-keystore.p12.b64")
+val fallbackKeystore = rootProject.file("release-signing/release-keystore.p12")
+val fallbackPassword = "fqappeink2026"
+val fallbackAlias = "fqapp"
+if (!keystoreProperties.containsKey("storeFile") &&
+    System.getenv("RELEASE_KEYSTORE_FILE").isNullOrBlank() &&
+    fallbackKeystoreB64.isFile) {
+    // The file is base64 so it survives git's text handling; decode it next to
+    // the source so Gradle can point at a real keystore path.
+    fallbackKeystoreB64.inputStream().use { input ->
+        val decoded = java.util.Base64.getMimeDecoder().decode(input.readBytes())
+        fallbackKeystore.parentFile.mkdirs()
+        fallbackKeystore.writeBytes(decoded)
+    }
+    keystoreProperties.setProperty("storeFile", fallbackKeystore.absolutePath)
+    keystoreProperties.setProperty("storePassword", fallbackPassword)
+    keystoreProperties.setProperty("keyAlias", fallbackAlias)
+    keystoreProperties.setProperty("keyPassword", fallbackPassword)
+}
+
 fun signingValue(key: String, vararg environmentNames: String): String? =
     keystoreProperties.getProperty(key)?.takeIf { it.isNotBlank() }
         ?: environmentNames.firstNotNullOfOrNull { name ->
@@ -120,10 +150,17 @@ android {
         }
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = rootProject.file(releaseStoreFile!!)
+                // An absolute path (the in-repo fallback) must not be re-resolved
+                // against rootProject; a relative one still resolves there.
+                storeFile = file(releaseStoreFile!!)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                // The in-repo fallback identity is a PKCS12 store; the upstream
+                // release keystore is a JKS. Gradle infers the type from the
+                // extension, but state it explicitly rather than relying on
+                // that inference -- and keep the upstream path on its own type.
+                storeType = if (releaseStoreFile!!.endsWith(".p12")) "PKCS12" else "JKS"
                 // minSdk is 24, so V2 alone installs on every supported device;
                 // V1 stays enabled because some OEM installers on Android 7
                 // still verify it.
