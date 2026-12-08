@@ -49,7 +49,10 @@ Future<T?> pushProbed<T>(
 ///
 /// 返回上一页时旧页面一直挂着（只是被新页盖住），没有动画就不会重绘，
 /// 墨水屏会停在「新页已经消失、旧页还没画」的中间状态。
-void popProbed<T>(BuildContext context, [T? result], {String? label}) {
+///
+/// 注意：Dart 不允许位置参数和命名参数混用，这里 `result` 用命名参数
+/// `result`，调用方写 `popProbed(context, result: x, label: 'y')`。
+void popProbed<T>(BuildContext context, {T? result, String? label}) {
   Navigator.of(context).pop<T>(result);
   nudgeFrame();
   if (label != null) AppLog.i('ui', '$label：pop 返回到上一页');
