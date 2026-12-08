@@ -31,6 +31,7 @@ import 'services/linux_platform.dart';
 import 'services/ios_platform.dart';
 
 import 'pages/api_service_page.dart';
+import 'pages/audio_page.dart';
 import 'pages/cached_books_page.dart';
 import 'pages/library_page.dart';
 import 'pages/mine_page.dart';
@@ -63,6 +64,7 @@ import 'services/digg_store.dart';
 import 'services/legacy_encrypted_hive_migration.dart';
 import 'services/drama_channel_preferences.dart';
 import 'services/drama_downloader.dart';
+import 'services/drama_download_store.dart';
 import 'services/fair_memory.dart';
 import 'services/connectivity_status.dart';
 import 'services/home_feed_cache.dart';
@@ -830,9 +832,6 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     duration: Duration.zero,
   )..value = 1;
 
-  /// 滑动动画的起点页码（可为小数：打断上一次动画时从当前显示位置继续）。
-  double _pageFrom = 0;
-
   /// 首次访问延迟挂载的目标页：静止帧里先挂载（不 Offstage 但 Transform
   /// 放在屏外），挂载帧结束后清除并启动滑动。
   int? _premount;
@@ -934,7 +933,6 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// 本构建不做页面切换动画：直接落位到目标页，不启动控制器。
   void _startPageMotion(double from, int index) {
     _pageMotion.value = 1;
-    _pageFrom = index.toDouble();
   }
 
   /// 当前显示的页码（无动画，恒等于 [_index]）。
@@ -1121,7 +1119,6 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     // 短剧视频流已从本构建移除：不存在「dock 压在黑底视频上」的场景，
     // 状态栏与系统导航栏一律跟随主题。
-    const dramaOnVideo = false;
     final lightSystemIcons = isDark;
     return Scaffold(
       extendBody: true,
@@ -1137,16 +1134,10 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                     : SystemUiOverlayStyle.dark)
                 .copyWith(
                   // 状态栏显式铺成画布色：透明状态栏在 Android 10+ 会被系统
-                  // 叠一层对比度黑纱，奶白画布会被压成灰带。短剧视频流仍透明。
-                  statusBarColor: dramaOnVideo
-                      ? Colors.transparent
-                      : palette.canvas,
-                  systemNavigationBarColor: dramaOnVideo
-                      ? Colors.black
-                      : palette.canvas,
-                  systemNavigationBarDividerColor: dramaOnVideo
-                      ? Colors.black
-                      : palette.canvas,
+                  // 叠一层对比度黑纱，奶白画布会被压成灰带。
+                  statusBarColor: palette.canvas,
+                  systemNavigationBarColor: palette.canvas,
+                  systemNavigationBarDividerColor: palette.canvas,
                   systemNavigationBarIconBrightness: lightSystemIcons
                       ? Brightness.light
                       : Brightness.dark,
@@ -1233,10 +1224,9 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
               child: ShellDock(
                 selectedIndex: _index,
                 onSelected: _selectTab,
-                overVideo: dramaOnVideo,
-                staticMaterial: shellDockStaticMaterial(
-                  overVideo: dramaOnVideo,
-                ),
+                // 短剧视频流已移除：不存在「dock 压在黑底视频上」的场景。
+                overVideo: false,
+                staticMaterial: shellDockStaticMaterial(overVideo: false),
               ),
             ),
     );
