@@ -74,20 +74,17 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
   static const _maxSpringStep = 1 / 30;
 
   /// 单项理想宽度与 dock 总宽上限：手机上内容区自然宽度就是
-  /// 4 × 90 + 8 = 368；平板 / 桌面封顶后居中，不再整行拉伸（对齐
+  /// 2 × 90 + 8 = 188；平板 / 桌面封顶后居中，不再整行拉伸（对齐
   /// GlassDock 的固定宽度策略）。窄屏自适应收缩。
   static const _itemIdealWidth = 90.0;
-  static const _dockMaxWidth = _itemIdealWidth * 4 + _innerInset * 2;
+  static const _dockMaxWidth = _itemIdealWidth * 2 + _innerInset * 2;
 
   static const _allItems = [
-    (LucideIcons.house, '首页'),
-    (LucideIcons.clapperboard, '短剧'),
     (LucideIcons.library_big, '书架'),
     (LucideIcons.circle_user_round, '我的'),
   ];
 
-  List<(IconData, String)> get _items =>
-      widget.showDrama ? _allItems : [_allItems[0], _allItems[2], _allItems[3]];
+  List<(IconData, String)> get _items => _allItems;
 
   /// 背景块的连续项序号（欠阻尼弹簧驱动，松手回弹带过冲）。
   final ValueNotifier<double> _selection = ValueNotifier(0);
@@ -172,19 +169,10 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
     // 先 stop 复位内部 _startTime 再重启，同时清零 dt 差分基准。
     _springTicker.stop();
     _lastElapsed = Duration.zero;
-    // eink 与系统「减弱动态效果」同走无动画分支：直接落位，与全库
-    // 动画按 disableAnimations 降级的约定一致。
-    if (einkModeNotifier.value || MediaQuery.disableAnimationsOf(context)) {
-      _springActive = false;
-      _selection.value = to;
-      return;
-    }
-    _selection.value = from;
-    _springTarget = to;
-    _springVelocity = velocity; // 项/秒
-    _springZeta = zeta;
-    _springActive = true;
-    _springTicker.start();
+    // 本构建不做 dock 高亮动画：无论 eink / 减弱动态效果与否，一律直接落位，
+    // 不启动弹簧 Ticker（省掉每帧回调与重绘）。
+    _springActive = false;
+    _selection.value = to;
   }
 
   void _handleTap(int index) {
@@ -438,12 +426,7 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
                 ),
                 child: ClipRSuperellipse(
                   borderRadius: borderRadius,
-                  child:
-                      eink ||
-                          (widget.showDrama && widget.selectedIndex == 1) ||
-                          oled
-                      ? bar
-                      : BackdropFilter(
+                  child: eink || oled ? bar : BackdropFilter(
                           filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                           child: bar,
                         ),

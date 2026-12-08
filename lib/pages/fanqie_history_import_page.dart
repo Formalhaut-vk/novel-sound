@@ -12,6 +12,8 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../services/app_theme.dart';
 import 'package:flutter/services.dart';
 
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -773,30 +775,46 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
     ],
   );
 
+  /// 导入列表的书封。墨水屏下只画线框，不发起图片请求（灰阶封面在墨水屏上
+  /// 会量化成脏斑并留残影，下载 + 解码也是白等）。
   Widget _cover(
     Map<String, dynamic> record, {
     required Color soft,
     required Color icon,
-  }) => ClipRRect(
-    borderRadius: BorderRadius.circular(5),
-    child: SizedBox(
-      width: 34,
-      height: 46,
-      child: (record['cover'] as String? ?? '').isEmpty
-          ? ColoredBox(
-              color: soft,
-              child: Icon(LucideIcons.book_open, color: icon, size: 18),
-            )
-          : Image.network(
-              record['cover'] as String,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => ColoredBox(
-                color: soft,
-                child: Icon(LucideIcons.book_open, color: icon, size: 18),
+  }) {
+    final empty = ColoredBox(
+      color: soft,
+      child: Icon(LucideIcons.book_open, color: icon, size: 18),
+    );
+    if (einkModeNotifier.value) {
+      return SizedBox(
+        width: 34,
+        height: 46,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(5),
+            border: Border.all(color: Colors.black, width: 0.8),
+          ),
+          child: Icon(LucideIcons.book_open, color: Colors.black, size: 18),
+        ),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(5),
+      child: SizedBox(
+        width: 34,
+        height: 46,
+        child: (record['cover'] as String? ?? '').isEmpty
+            ? empty
+            : Image.network(
+                record['cover'] as String,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => empty,
               ),
-            ),
-    ),
-  );
+      ),
+    );
+  }
 
   Map<String, String> _captureSummary(FanqieLibraryCapture capture) {
     const labels = {

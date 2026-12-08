@@ -25,12 +25,11 @@ Future<void> primeAppearance({AppThemeStyleStore? styleStore}) async {
     themeModeNotifier.value = themeModeFromName(
       savedTheme is String ? savedTheme : null,
     );
-    einkModeNotifier.value = sp.getBool(einkModeKey) ?? false;
+    // 墨水屏专版：恒为 true，不读旧存档（见 app_theme 的 einkModeNotifier）。
+    einkModeNotifier.value = true;
     oledModeNotifier.value = sp.getBool(oledModeKey) ?? false;
-    themeTransitionEnabledNotifier.value =
-        sp.get(themeTransitionEnabledKey) is bool
-        ? sp.getBool(themeTransitionEnabledKey)!
-        : true;
+    // 本构建不做主题切换动画：偏好读取保留以兼容旧存档，但恒不启用。
+    themeTransitionEnabledNotifier.value = false;
   } catch (_) {
     // 读不到就沿用初值，行为与预热前一致。
   }

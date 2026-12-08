@@ -15,6 +15,8 @@ import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../services/app_theme.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../../models/media_item.dart';
@@ -223,6 +225,19 @@ class _Cover extends StatelessWidget {
         color: scheme.onSurfaceVariant,
       ),
     );
+    // 墨水屏：只画线框，不发图片请求。
+    if (einkModeNotifier.value) {
+      return Container(
+        width: _width,
+        height: _height,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(3),
+          border: Border.all(color: Colors.black, width: 0.8),
+        ),
+        child: const Icon(LucideIcons.book_open, size: 16, color: Colors.black),
+      );
+    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(3),
       child: url.isEmpty

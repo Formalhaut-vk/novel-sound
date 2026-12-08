@@ -34,15 +34,12 @@ class ShellDock extends StatelessWidget {
   final bool animating;
   final bool showDrama;
 
-  int get _displayIndex =>
-      !showDrama && selectedIndex > 0 ? selectedIndex - 1 : selectedIndex;
+  /// dock 只剩「书架 / 我的」两项，分别对应页面栈的 tab 2 与 tab 3。
+  int get _displayIndex => selectedIndex - 2;
 
-  void _selectDisplayIndex(int index) =>
-      onSelected(!showDrama && index > 0 ? index + 1 : index);
+  void _selectDisplayIndex(int index) => onSelected(index + 2);
 
   static const _items = [
-    GlassDockItem(CupertinoIcons.house, '首页'),
-    GlassDockItem(CupertinoIcons.play, '短剧', symbol: ArchiveSymbol.play),
     GlassDockItem(CupertinoIcons.book, '书架', symbol: ArchiveSymbol.shelf),
     GlassDockItem(CupertinoIcons.person_crop_circle, '我的'),
   ];
@@ -79,11 +76,11 @@ class ShellDock extends StatelessWidget {
         showDrama: showDrama,
       );
     }
+    // 液态玻璃的实时折射 / 模糊是壳层最重的一项逐帧开销；本构建恒走轻量
+    // 静态底板（关闭 motion / 动态图标 / 书架 3D），低端机也能稳定帧率。
     Widget dock = WenkuScope(
       entrance: false,
-      performance: staticMaterial
-          ? _lightweight
-          : const PerformancePreferences(),
+      performance: _lightweight,
       child: Builder(builder: _buildDock),
     );
     if (overVideo && Theme.of(context).brightness != Brightness.dark) {
@@ -98,11 +95,9 @@ class ShellDock extends StatelessWidget {
   Widget _buildDock(BuildContext context) {
     final media = MediaQuery.of(context);
     final eink = WenkuTheme.isEinkOf(context);
-    final underlay =
-        !staticMaterial &&
-        !eink &&
-        !media.highContrast &&
-        PerformanceScope.of(context).edgeBlur;
+    // 边缘模糊底板（underlay）整层不画：它需要对内容区做实时模糊，
+    // 低端机上是最贵的一项；本构建恒走静态底板。
+    const underlay = false;
     final blur = GlassAppearance.of(context).blur;
     return SizedBox(
       height: DockLayout.underlayExtentOf(context),
@@ -174,10 +169,7 @@ class ShellDock extends StatelessWidget {
                 reduceMotion: eink,
                 onSelected: _selectDisplayIndex,
                 onReselected: _selectDisplayIndex,
-                items: [
-                  for (final (index, item) in _items.indexed)
-                    if (showDrama || index != 1) item,
-                ],
+                items: _items,
               ),
             ),
           ),

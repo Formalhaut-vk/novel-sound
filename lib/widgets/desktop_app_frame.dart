@@ -15,14 +15,11 @@ class DesktopAppFrame extends StatelessWidget {
   final Widget child;
 
   static const _destinations = <({IconData icon, String label})>[
-    (icon: LucideIcons.house, label: '首页'),
-    (icon: LucideIcons.clapperboard, label: '短剧'),
     (icon: LucideIcons.library_big, label: '书架'),
     (icon: LucideIcons.circle_user_round, label: '我的'),
   ];
 
   void _select(int index) {
-    if (index == 1 && !DramaFeaturePreferences.instance.enabled.value) return;
     DesktopPlatform.navigatorKey.currentState?.popUntil(
       (route) => route.isFirst,
     );
@@ -229,7 +226,7 @@ class _DesktopNavPane extends StatelessWidget {
                                                         .length;
                                                 i++
                                               )
-                                                if (showDrama || i != 1)
+                                                if (true)
                                                   _FluentNavItem(
                                                     key: ValueKey(
                                                       'desktop-nav-tab-$i',

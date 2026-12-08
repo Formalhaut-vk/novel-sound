@@ -44,17 +44,17 @@ class TabletNavigation extends StatelessWidget {
 
   final int selected;
   final ValueChanged<int> onSelected;
+
+  /// 本构建已移除首页与短剧；保留参数以免调用方编译失败。
   final bool showDrama;
 
   @override
   Widget build(BuildContext context) {
     const destinations = [
-      (Icons.home_outlined, Icons.home, '首页'),
-      (Icons.movie_outlined, Icons.movie, '短剧'),
       (Icons.local_library, Icons.local_library, '书架'),
       (Icons.person_outline, Icons.person, '我的'),
     ];
-    final indexes = [0, if (showDrama) 1, 2, 3];
+    const indexes = [2, 3];
     return SafeArea(
       right: false,
       child: NavigationRail(
@@ -67,9 +67,9 @@ class TabletNavigation extends StatelessWidget {
         destinations: [
           for (final index in indexes)
             NavigationRailDestination(
-              icon: Icon(destinations[index].$1),
-              selectedIcon: Icon(destinations[index].$2),
-              label: Text(destinations[index].$3),
+              icon: Icon(destinations[index - 2].$1),
+              selectedIcon: Icon(destinations[index - 2].$2),
+              label: Text(destinations[index - 2].$3),
             ),
         ],
       ),

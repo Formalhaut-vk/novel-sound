@@ -30,11 +30,8 @@ import 'src/rust/frb_generated.dart';
 import 'services/linux_platform.dart';
 import 'services/ios_platform.dart';
 
-import 'pages/home_page.dart';
 import 'pages/api_service_page.dart';
-import 'pages/audio_page.dart';
 import 'pages/cached_books_page.dart';
-import 'pages/drama_page.dart';
 import 'pages/library_page.dart';
 import 'pages/mine_page.dart';
 import 'pages/theme_page.dart';
@@ -65,7 +62,6 @@ import 'services/network_proxy_preferences.dart';
 import 'services/digg_store.dart';
 import 'services/legacy_encrypted_hive_migration.dart';
 import 'services/drama_channel_preferences.dart';
-import 'services/drama_download_store.dart';
 import 'services/drama_downloader.dart';
 import 'services/fair_memory.dart';
 import 'services/connectivity_status.dart';
@@ -126,7 +122,9 @@ Future<void> main() async {
     //
     // 但这条 I/O 走平台通道，不能无上限地挡住 runApp：超时就用默认值启动，
     // `_loadLocalData` 后面还会再读一次并纠正。
-    await primeWithBudget(const Duration(milliseconds: 300));
+    // 预热预算压到 120ms：外观偏好只有几个键，正常设备几十毫秒内就能读完；
+    // 超时即用默认值启动，不再让 runApp 干等。
+    await primeWithBudget(const Duration(milliseconds: 120));
     runApp(const ProviderScope(child: FqApp()));
     if (isMacOSDesktop && Platform.environment['FQAPP_MACOS_SMOKE'] == '1') {
       WidgetsBinding.instance.waitUntilFirstFrameRasterized
@@ -359,13 +357,12 @@ Future<void> _loadLocalData() async {
       savedTheme is String ? savedTheme : null,
     );
     // 墨水屏模式与深色模式同为可选偏好：读不到退化为关闭，不拖住启动。
-    einkModeNotifier.value = sp.getBool(einkModeKey) ?? false;
+    // 墨水屏专版：恒为 true，不读旧存档。
+    einkModeNotifier.value = true;
     // OLED 纯黑与墨水屏互斥；两个旧值同时为 true 时墨水屏优先。
     oledModeNotifier.value = sp.getBool(oledModeKey) ?? false;
-    themeTransitionEnabledNotifier.value =
-        sp.get(themeTransitionEnabledKey) is bool
-        ? sp.getBool(themeTransitionEnabledKey)!
-        : true;
+    // 本构建不做主题切换动画：偏好读取保留以兼容旧存档，但恒不启用。
+    themeTransitionEnabledNotifier.value = false;
     // 播放页布局（短剧上下分屏/左右分栏）同样是可选偏好：读不到退化为
     // 沉浸式，不阻塞启动。
     PlayerLayoutPreferences.load(sp.getString(PlayerLayoutPreferences.key));
@@ -470,13 +467,27 @@ class _FqAppState extends State<FqApp> {
                       ],
                       builder: (context, child) {
                         final palette = HomePalette.of(context);
+                        // 墨水屏专版：全局停掉所有 ticker。
+                        //
+                        // Kindle 的安卓 7.1 是纯 CPU 光栅化 + 墨水屏整屏刷新，
+                        // 任何逐帧动画（78 处 CircularProgressIndicator 的旋转、
+                        // 骨架屏 shimmer、涟漪）都会拖慢响应并留下擦不掉的残影。
+                        // TickerMode(enabled: false) 是 Flutter 官方机制：所有
+                        // AnimationController 直接停在当前帧，不再排帧，也就不会
+                        // 触发重绘——调用点一个都不用改。
+                        //
+                        // 放在 builder 最外层，覆盖 Navigator、Overlay 与所有
+                        // pushed route；非墨水屏外观不启用，行为不变。
                         final playback = AudioPlaybackScope(
                           key: _audioScopeKey,
                           navigatorKey: _navigatorKey,
                           recentListen: _loadRecentListenWhenReady,
                           child: TabletLayout(
                             preference: TabletPreferences.instance.enabled,
-                            child: child ?? const SizedBox.shrink(),
+                            child: TickerMode(
+                              enabled: !eink,
+                              child: child ?? const SizedBox.shrink(),
+                            ),
                           ),
                         );
                         // One live presentation scope above the root Navigator,
@@ -805,16 +816,18 @@ class RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
-  int _index = 0;
+  /// 本构建只有两个 tab：2 = 书架（默认首页），3 = 我的。
+  int _index = 2;
   bool _legacyNoticeScheduled = false;
 
   /// 页面滑动过渡动画：dock 点击 / 拖动松手 / 页面回调统一经 [_selectTab]
   /// 驱动。页面用 Stack + Transform.translate 按动画值平移（与 PageView
   /// 的滑动观感一致），但挂载时机完全可控——首次访问的目标页先在静止帧
   /// 挂载完，再启动滑动，页面构建不会冻住滑动中的 dock 高亮。
+  /// 页面滑动过渡：本构建不做切换动画，控制器恒停在终值，Stack 直接落位。
   late final AnimationController _pageMotion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 260),
+    duration: Duration.zero,
   )..value = 1;
 
   /// 滑动动画的起点页码（可为小数：打断上一次动画时从当前显示位置继续）。
@@ -830,15 +843,12 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
 
   /// 已挂载过的 tab。未访问的页不进 Stack，避免跨多页切换把沿途页面
   /// （短剧视频流等）全部提前挂载。
-  final Set<int> _visitedTabs = {0};
+  final Set<int> _visitedTabs = {2};
 
   /// 页面 widget 缓存：避免 AnimatedBuilder 每帧重建 widget 对象。
   /// State 由框架保活，缓存的 widget 只是配置描述，不影响主题等
   /// inherited 依赖的正常更新。
   final Map<int, Widget> _tabCache = {};
-
-  /// 首页 feed 的滚动控制器，由壳层持有以便底部栏触发回顶部。
-  final ScrollController _homeScroll = ScrollController();
 
   /// 底栏滚动自动隐藏状态（对齐 PiliPlus）：body 的用户拖动驱动，
   /// bottomNavigationBar 经 [DockAutoHideSlide] 滑入滑出，切 tab 强制露出。
@@ -866,9 +876,6 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// 上一次「重复点击底部首页 tab」的时间，用于 800ms 防抖。
   ///
   /// 官方对重复点击用 `throttleFirst(800L, MILLISECONDS)`
-  /// （BookshelfVideoMultiTabFragment.java:101）。
-  DateTime? _lastHomeTabRepeatAt;
-
   /// 底部 tab 被选中。重复点当前 tab 时回到首页顶部。
   ///
   /// 官方把它放在底部栏而不是页内：`onBottomTabRepeatClick()` 转发到当前
@@ -876,7 +883,8 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// 首页头部是普通 sliver（不是折叠 AppBar），把 offset 归零即等价，吸顶的
   /// 分类栏会自己重新吸住。
   void _selectTab(int index) {
-    if (index == 1 && !DramaFeaturePreferences.instance.enabled.value) return;
+    // 只有书架（2）与我的（3）两个 tab；书城与短剧已从本构建移除。
+    if (index != 2 && index != 3) return;
     // 切 tab 是「回到入口」的明确动作：dock 收起时用户够不到它，必须在
     // 这类操作里无条件露出（与 DockAutoHide.reveal 的约定一致）。
     _dockAutoHide.reveal();
@@ -920,63 +928,27 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       });
       return;
     }
-    if (index != 0) return; // 只有首页有 feed 需要回顶
-    final now = DateTime.now();
-    final last = _lastHomeTabRepeatAt;
-    if (last != null && now.difference(last).inMilliseconds < 800) return;
-    _lastHomeTabRepeatAt = now;
-    if (!_homeScroll.hasClients) return;
-    // 官方是瞬间跳转（scrollToPosition(0)），没有动画。
-    _homeScroll.jumpTo(_homeScroll.position.minScrollExtent);
+    // 书架没有「重复点击回顶」需求（原逻辑只服务首页 feed）。
   }
 
-  /// 启动页面滑动：与 dock 高亮的弹簧滑动同帧开始、同起同终。
-  /// [from] 必须在 setState 改变 [_index] 之前捕获（否则起点=终点，
-  /// 动画无效）。eink / 系统减弱动态效果不做动画，直接落位。
+  /// 本构建不做页面切换动画：直接落位到目标页，不启动控制器。
   void _startPageMotion(double from, int index) {
-    if (einkModeNotifier.value || MediaQuery.disableAnimationsOf(context)) {
-      _pageMotion.value = 1;
-      _pageFrom = index.toDouble();
-      return;
-    }
-    _pageFrom = from;
-    _pageMotion.forward(from: 0);
+    _pageMotion.value = 1;
+    _pageFrom = index.toDouble();
   }
 
-  /// 当前显示的连续页码（动画中为小数，静止时等于 [_index]）。
-  double _currentPage() =>
-      _pageFrom +
-      (_index - _pageFrom) * Curves.easeOutCubic.transform(_pageMotion.value);
+  /// 当前显示的页码（无动画，恒等于 [_index]）。
+  double _currentPage() => _index.toDouble();
 
   Widget _tabChild(int index) =>
       _tabCache.putIfAbsent(index, () => _buildTabChild(index));
 
   Widget _buildTabChild(int index) {
     switch (index) {
-      case 0:
-        return HomePage(
-          scrollController: _homeScroll,
-          cueLoader: ApiClient.instance.searchCue,
-        );
-      case 1:
-        // iOS 首版没有原生播放器实现：把短剧页换成「暂不支持」占位，
-        // 避免进入播放页时触发缺失的 fqapp/native_player 通道。
-        return supportsVideoPlayback
-            ? const DramaPage()
-            : const UnsupportedFeaturePage(
-                icon: LucideIcons.clapperboard,
-                title: '短剧暂不支持',
-                description: '当前平台没有内置视频播放器。搜书、书架和阅读可以正常使用。',
-              );
       case 2:
-        // 空书架上的「去书城找书」切回首页 tab；收藏空态的「找短剧」
-        // 切到短剧 tab。
-        return LibraryPage(
-          onBrowse: () => _selectTab(0),
-          onFindDrama: DramaFeaturePreferences.instance.enabled.value
-              ? () => _selectTab(1)
-              : null,
-        );
+        // 只保留书架：书城（首页 tab 0）与短剧（tab 1）已从本构建移除，
+        // 页面栈里不再有它们的构造分支。
+        return LibraryPage(onBrowse: null, onFindDrama: null);
       default:
         return const MinePage();
     }
@@ -989,7 +961,6 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     super.initState();
     // 短剧频道在推荐（视频流）与浅色页之间切换时，悬浮 dock 和系统导航栏
     // 要跟着换肤，所以停在壳层的 build 里监听。
-    dramaLightPageNotifier.addListener(_onDramaChromeChanged);
     // 墨水屏切换后重建壳层:部分子组件据此降级动效。
     einkModeNotifier.addListener(_onEinkModeChanged);
     // 初始可见页：页面据此决定是否暂停播放器/定时器。
@@ -998,10 +969,6 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       _onDramaFeatureChanged,
     );
     _startBackend();
-  }
-
-  void _onDramaChromeChanged() {
-    if (mounted) setState(() {});
   }
 
   void _onEinkModeChanged() {
@@ -1029,23 +996,8 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   }
 
   void _onDramaFeatureChanged() {
-    if (!mounted) return;
-    final enabled = DramaFeaturePreferences.instance.enabled.value;
-    if (!enabled && desktopTab.value == 1) desktopTab.value = 0;
-    setState(() {
-      _tabCache.remove(2);
-      if (enabled) return;
-      _visitedTabs.remove(1);
-      _tabCache.remove(1);
-      if (_index == 1 || _premount == 1) {
-        ++_premountGeneration;
-        if (_index == 1) _index = 0;
-        _premount = null;
-        _pageFrom = _index.toDouble();
-        _pageMotion.value = 1;
-        shellVisibleTab.value = _index;
-      }
-    });
+    // 短剧开关在本构建里恒为关闭，已无可切换的状态；保留空实现以免监听器
+    // 注册点编译失败。
   }
 
   Future<void> _startBackend() async {
@@ -1125,13 +1077,11 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    dramaLightPageNotifier.removeListener(_onDramaChromeChanged);
     einkModeNotifier.removeListener(_onEinkModeChanged);
     DramaFeaturePreferences.instance.enabled.removeListener(
       _onDramaFeatureChanged,
     );
     _dockReveal.detach();
-    _homeScroll.dispose();
     _dockAutoHide.dispose();
     _pageMotion.dispose();
     super.dispose();
@@ -1150,21 +1100,11 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       return ValueListenableBuilder<int>(
         valueListenable: desktopTab,
         builder: (context, index, _) {
-          AudioFloatingRouteScope.configure(context, hidden: index == 1);
+          AudioFloatingRouteScope.configure(context, hidden: true);
           return LazyIndexedStack(
             index: index,
             children: [
-              HomePage(cueLoader: ApiClient.instance.searchCue),
-              if (DramaFeaturePreferences.instance.enabled.value)
-                const DramaPage()
-              else
-                const SizedBox.shrink(),
-              LibraryPage(
-                onBrowse: () => desktopTab.value = 0,
-                onFindDrama: DramaFeaturePreferences.instance.enabled.value
-                    ? () => desktopTab.value = 1
-                    : null,
-              ),
+              LibraryPage(onBrowse: null, onFindDrama: null),
               const MinePage(),
             ],
           );
@@ -1172,22 +1112,17 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       );
     }
     final tablet = TabletLayout.activeOf(context);
-    final showDrama = DramaFeaturePreferences.instance.enabled.value;
     AudioFloatingRouteScope.configure(
       context,
-      hidden: _index == 1,
+      hidden: true,
       bottomInset: tablet ? 0 : null,
     );
     final palette = HomePalette.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isDramaTab = _index == 1;
-    // 短剧的推荐频道压在全屏视频流上，dock 用深色玻璃；看剧/漫剧/最近/收藏
-    // 是浅色页，dock 跟主题走，否则浅色外观下页面是奶白、dock 还是黑的。
-    final dramaOnVideo = isDramaTab && !dramaLightPageNotifier.value;
-    // 系统导航栏（Android 底部系统自绘的那条）按当前画布取色。Flutter 的
-    // light / dark 两套预设都把它写成纯黑底 + 白图标，浅色页面下会在最底部
-    // 留一条突兀的黑带；短剧只有视频流（推荐）背后是视频，仍用黑。
-    final lightSystemIcons = dramaOnVideo || isDark;
+    // 短剧视频流已从本构建移除：不存在「dock 压在黑底视频上」的场景，
+    // 状态栏与系统导航栏一律跟随主题。
+    const dramaOnVideo = false;
+    final lightSystemIcons = isDark;
     return Scaffold(
       extendBody: true,
       // 状态栏图标亮度挂在壳层、按选中 tab 切换：短剧页是黑底视频流（官方
@@ -1224,7 +1159,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
               TabletNavigation(
                 selected: _index,
                 onSelected: _selectTab,
-                showDrama: showDrama,
+                showDrama: false,
               ),
             Expanded(
               key: const ValueKey('root-tab-content'),
@@ -1242,7 +1177,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                             key: const ValueKey('root-page-stack'),
                             fit: StackFit.expand,
                             children: [
-                              for (var i = 0; i < 4; i++)
+                              for (final i in const [2, 3])
                                 if (_visitedTabs.contains(i))
                                   KeyedSubtree(
                                     key: ValueKey('root-tab-$i'),
@@ -1302,7 +1237,6 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                 staticMaterial: shellDockStaticMaterial(
                   overVideo: dramaOnVideo,
                 ),
-                showDrama: DramaFeaturePreferences.instance.enabled.value,
               ),
             ),
     );

@@ -107,6 +107,83 @@ bool _isSvgPath(String value) {
 /// shared 3dp cover radius, `width * .11` padding, a white `width * .16` title
 /// and a `width * .085` author. No per-kind tint: decisions #10 asks for the
 /// upstream archive look on every shelf surface.
+/// 墨水屏线条封面：白底 + 黑色细线框 + 黑色书名，不加载任何位图。
+///
+/// 墨水屏上灰阶封面会量化成脏斑并留下残影，且每张封面都要下载 + 解码，
+/// 在墨水屏设备上是白等。这里完全不发网络请求、不解码图片，只画线框和
+/// 文字——列表滚动零解码开销，也不会有残影。
+///
+/// 视觉约定与 [ShelfCoverFallback] 对齐（同样的圆角、内边距、字号比例），
+/// 只是把实心色块换成描边，保证书架在两种模式下排版完全一致。
+class EinkLineCover extends StatelessWidget {
+  const EinkLineCover({
+    super.key,
+    required this.item,
+    required this.width,
+    required this.height,
+  });
+
+  final MediaItem item;
+  final double width, height;
+
+  static const Key coverKey = Key('eink-line-cover');
+
+  @override
+  Widget build(BuildContext context) {
+    final title = item.title.trim();
+    final author = item.author.trim();
+    // 细线宽度随封面尺寸走，小封面不至于被 0.6 的线糊成一个黑块。
+    final hairline = width < 40 ? 0.8 : 1.0;
+    return SizedBox(
+      key: coverKey,
+      width: width,
+      height: height,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(ArchiveDesign.coverRadius),
+          border: Border.all(color: Colors.black, width: hairline),
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(width * .1),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Text(
+                title.isEmpty ? '未命名作品' : title,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  color: Colors.black,
+                  fontWeight: FontWeight.w600,
+                  fontSize: width * .15,
+                  height: 1.25,
+                ),
+              ),
+              if (author.isNotEmpty) ...[
+                SizedBox(height: width * .05),
+                Text(
+                  author,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontSize: width * .085,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ShelfCoverFallback extends StatelessWidget {
   const ShelfCoverFallback({
     super.key,
@@ -191,6 +268,11 @@ class ShelfCoverImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 墨水屏：只画线条，不发任何图片请求、不解码位图（见 [EinkLineCover]）。
+    // 放在最前面拦截，远程封面 / 本地文件 / SVG 三条分支都不会走到。
+    if (einkModeNotifier.value) {
+      return EinkLineCover(item: item, width: width, height: height);
+    }
     final placeholder = fallback ?? _fallback();
     final value = item.cover.trim();
     final decode =

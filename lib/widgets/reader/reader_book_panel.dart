@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+
+import '../../services/app_theme.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../../models/book_detail.dart';
@@ -109,10 +111,14 @@ class _ReaderBookPanelState extends State<ReaderBookPanel> {
                                     height: 68,
                                     child: ClipRRect(
                                       borderRadius: BorderRadius.circular(4),
-                                      child: widget.book.cover.isEmpty
+                                      // 墨水屏：只画线框，不发图片请求。
+                                      child: widget.book.cover.isEmpty ||
+                                              einkModeNotifier.value
                                           ? Icon(
                                               LucideIcons.book_open,
-                                              color: preset.mutedTextColor,
+                                              color: einkModeNotifier.value
+                                                  ? Colors.black
+                                                  : preset.mutedTextColor,
                                             )
                                           : Image.network(
                                               widget.book.cover,

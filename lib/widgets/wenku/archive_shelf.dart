@@ -53,6 +53,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../shelf/shelf_cover_image.dart';
 import '../../services/app_style_tokens.dart';
+import '../../services/app_theme.dart';
 import 'book_source_badge.dart';
 import 'src/app_text.dart';
 import 'src/archive_icons.dart';
@@ -1210,6 +1211,8 @@ class _LazyArchiveCoverState extends State<_LazyArchiveCover> {
     if (_warming == key) return;
     _warming = key;
     unawaited(() async {
+      // 墨水屏专版：封面只画线框（见 EinkLineCover），预热下载是纯浪费。
+      if (einkModeNotifier.value) return;
       await precacheShelfCover(context, item.cover, widget.width);
       if (!mounted || !_warm || _warming != key) return;
     }());

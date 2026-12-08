@@ -267,11 +267,20 @@ class _ReaderClassicControlsState extends State<ReaderClassicControls> {
               borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(16),
               ),
+              // 墨水屏专版：不做实时模糊。Kindle 是纯 CPU 光栅化，sigma 12 的
+              // 高斯模糊每帧都要重算整块背景，翻页时明显掉帧。sigma 归零后
+              // BackdropFilter 等于直通，不产生离屏模糊开销；面板底色同时改为
+              // 不透明（墨水屏呈现不了半透明叠加）。
               child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                filter: ImageFilter.blur(
+                  sigmaX: preset.isEink ? 0 : 12,
+                  sigmaY: preset.isEink ? 0 : 12,
+                ),
                 child: Material(
                   key: const ValueKey('reader-classic-controls-panel'),
-                  color: preset.panelColor.withValues(alpha: .86),
+                  color: preset.isEink
+                      ? preset.panelColor
+                      : preset.panelColor.withValues(alpha: .86),
                   surfaceTintColor: Colors.transparent,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(

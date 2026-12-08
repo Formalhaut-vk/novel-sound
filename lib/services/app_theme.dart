@@ -24,7 +24,8 @@ const themeTransitionEnabledKey = 'theme_transition_enabled';
 
 /// Device-local preference; e-ink and reduced motion override it without
 /// changing the saved choice.
-final ValueNotifier<bool> themeTransitionEnabledNotifier = ValueNotifier(true);
+/// 本构建不做主题切换的液态揭示动画：恒为 false，主题切换直接落位。
+final ValueNotifier<bool> themeTransitionEnabledNotifier = ValueNotifier(false);
 
 /// Persisted e-ink mode key: 'eink_mode' = bool.
 /// #15/#9：墨水屏模式（设置 → 外观 → 主题模式的第四项）。开启时全应用
@@ -34,7 +35,11 @@ const einkModeKey = 'eink_mode';
 
 /// Global e-ink mode notifier; the settings page writes it, MaterialApp
 /// rebuilds with the e-ink theme.
-final ValueNotifier<bool> einkModeNotifier = ValueNotifier(false);
+///
+/// 本构建为墨水屏专版：恒为 true。所有灰阶 / 动画 / 图片相关的降级分支
+/// （[EinkLineCover]、无过渡、无毛玻璃）都以它为开关，这里焊死开启，
+/// 旧存档里存过 `false` 也不会再回到彩色外观。
+final ValueNotifier<bool> einkModeNotifier = ValueNotifier(true);
 
 /// Persisted OLED pure-black key: 'oled_mode' = bool.
 /// OLED 模式：大面积底色用纯黑省电；卡片 / 弹层等交互表面保持近黑 + 描边，
@@ -49,16 +54,17 @@ final ValueNotifier<bool> oledModeNotifier = ValueNotifier(false);
 /// Settings and quick actions share one appearance preference and persistence path.
 Future<void> setAppAppearance({
   required ThemeMode mode,
-  bool eink = false,
+  bool eink = true,
 }) async {
-  einkModeNotifier.value = eink;
+  // 墨水屏专版：忽略调用方传入的 eink，恒为 true（见 [einkModeNotifier]）。
+  einkModeNotifier.value = true;
   themeModeNotifier.value = mode;
   // E-ink cannot display the OLED palette; retain the existing mutual exclusion.
   if (eink) oledModeNotifier.value = false;
   final sp = await SharedPreferences.getInstance();
   final modeSaved = await sp.setString(themeModeKey, mode.name);
-  final einkSaved = await sp.setBool(einkModeKey, eink);
-  final oledSaved = eink ? await sp.setBool(oledModeKey, false) : true;
+  final einkSaved = await sp.setBool(einkModeKey, true);
+  final oledSaved = await sp.setBool(oledModeKey, false);
   if (!modeSaved || !einkSaved || !oledSaved) {
     throw StateError('Appearance preference was not saved');
   }

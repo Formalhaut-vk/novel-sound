@@ -172,29 +172,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ),
-      SettingsCategory(
-        icon: SettingsCategoryIcons.listening,
-        title: '听书设置',
-        subtitle: supportsSystemTts ? '默认音色、默认倍速、后台播放与系统朗读' : '默认音色、默认倍速与后台播放',
-        items: [
-          _defaultVoiceItem(),
-          _defaultRateItem(),
-          _backgroundAudioItem(),
-          if (!isMediaDesktop) _audioRateEngineItem(),
-          if (supportsSystemTts)
-            SettingsItem(
-              icon: CupertinoIcons.mic,
-              title: '系统朗读',
-              subtitle: '选择 TTS 引擎与语速，支持本地书',
-              onTap: (context, _) => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const SystemTtsSettingsPage(),
-                ),
-              ),
-            ),
-        ],
-      ),
+      // 「听书设置」整类已移除：本构建不含听书（TTS / 真人有声 / 后台播放）。
       if (!isLinuxDesktop && DramaFeaturePreferences.visible)
         SettingsCategory(
           icon: SettingsCategoryIcons.drama,
@@ -562,62 +540,6 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   );
 
-  SettingsItem _defaultVoiceItem() => SettingsItem(
-    icon: CupertinoIcons.headphones,
-    title: '默认音色',
-    rowBuilder: (context) => ValueListenableBuilder<DefaultListeningVoice>(
-      valueListenable: AudioPreferences.instance.defaultVoice,
-      builder: (context, value, _) => GlassSettingMenu<DefaultListeningVoice>(
-        icon: CupertinoIcons.headphones,
-        label: '默认音色',
-        value: value,
-        options: {
-          for (final voice in DefaultListeningVoice.values) voice: voice.label,
-        },
-        reduceMotion: MediaQuery.disableAnimationsOf(context),
-        onChanged: (voice) async {
-          try {
-            await AudioPreferences.instance.setDefaultVoice(voice);
-          } catch (_) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('默认音色保存失败，请重试')));
-            }
-          }
-        },
-      ),
-    ),
-  );
-
-  SettingsItem _defaultRateItem() => SettingsItem(
-    icon: CupertinoIcons.speedometer,
-    title: '默认倍速',
-    rowBuilder: (context) => ValueListenableBuilder<double>(
-      valueListenable: AudioPreferences.instance.defaultRate,
-      builder: (context, value, _) => GlassSettingMenu<double>(
-        icon: CupertinoIcons.speedometer,
-        label: '默认倍速',
-        value: value,
-        options: {
-          for (final rate in AudioPreferences.playbackRates) rate: '${rate}x',
-        },
-        reduceMotion: MediaQuery.disableAnimationsOf(context),
-        onChanged: (rate) async {
-          try {
-            await AudioPreferences.instance.setDefaultRate(rate);
-          } catch (_) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('默认倍速保存失败，请重试')));
-            }
-          }
-        },
-      ),
-    ),
-  );
-
   SettingsItem _hapticsItem() => SettingsItem(
     icon: CupertinoIcons.waveform,
     title: '振动反馈',
@@ -759,44 +681,6 @@ class _SettingsPageState extends State<SettingsPage> {
   );
 
   // ── 听书 ──────────────────────────────────────────────────────────────
-
-  SettingsItem _backgroundAudioItem() => SettingsItem(
-    icon: CupertinoIcons.headphones,
-    title: '后台听书与保活',
-    subtitle: '切到后台或锁屏时继续播放，并在通知栏常驻控制卡片',
-    rowBuilder: (context) => ValueListenableBuilder<bool>(
-      valueListenable: AudioPreferences.instance.backgroundPlayback,
-      builder: (context, value, _) => SettingsToggleRow(
-        icon: CupertinoIcons.headphones,
-        title: '后台听书与保活',
-        description: '切到后台或锁屏时继续播放，并在通知栏常驻控制卡片',
-        value: value,
-        onChanged: (v) => AudioPreferences.instance.setBackgroundPlayback(v),
-      ),
-    ),
-  );
-
-  /// 听书倍速的变速实现（issue #129）：默认交给系统混音器，高倍速下明显
-  /// 没那么「电音」；内建 Sonic 作为厂商实现异常时的回退档。
-  ///
-  /// 与「视频解码器」同理：audio sink 在 build 时定型，新建播放器才生效。
-  SettingsItem _audioRateEngineItem() => SettingsItem(
-    icon: CupertinoIcons.speedometer,
-    title: '听书变速引擎',
-    rowBuilder: (context) => ValueListenableBuilder<AudioRateEngine>(
-      valueListenable: AudioPreferences.instance.rateEngine,
-      builder: (context, value, _) => GlassSettingMenu<AudioRateEngine>(
-        icon: CupertinoIcons.speedometer,
-        label: '听书变速引擎',
-        value: value,
-        options: {
-          for (final engine in AudioRateEngine.values) engine: engine.label,
-        },
-        reduceMotion: MediaQuery.disableAnimationsOf(context),
-        onChanged: AudioPreferences.instance.setRateEngine,
-      ),
-    ),
-  );
 
   // ── 短剧 ──────────────────────────────────────────────────────────────
 

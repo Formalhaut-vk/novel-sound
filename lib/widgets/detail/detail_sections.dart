@@ -1,5 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../services/app_theme.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../../models/series_detail.dart';
@@ -160,7 +162,8 @@ class _CastAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fallback = _InitialAvatar(member: member, palette: palette);
-    if (member.avatar.isEmpty) return fallback;
+    // 墨水屏：只用首字母头像，不发图片请求（灰阶头像在墨水屏上会量化成脏斑）。
+    if (member.avatar.isEmpty || einkModeNotifier.value) return fallback;
     return CachedNetworkImage(
       cacheManager: PosterCache.instance,
       imageUrl: member.avatar,
