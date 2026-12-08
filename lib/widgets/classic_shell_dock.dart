@@ -94,9 +94,9 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
   /// SingleTickerProviderStateMixin），不受 TickerMode 静音管控：
   /// dock 始终可见，动画不应被页面侧的 TickerMode 切换冻住。
   late final Ticker _springTicker;
-  double _springTarget = 0;
+  final double _springTarget = 0;
   double _springVelocity = 0; // 项/秒
-  double _springZeta = _switchZeta; // 当前阻尼比（拖动 / 切换两档）
+  final double _springZeta = _switchZeta; // 当前阻尼比（拖动 / 切换两档）
   bool _springActive = false;
 
   /// 上一帧回调的累计时长。Ticker 传入的是自 start() 起的累计时间而非
