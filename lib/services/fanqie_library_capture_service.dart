@@ -16,13 +16,17 @@ class FanqieLibraryCaptureService {
     void Function(String) progress, {
     bool? dark,
     bool eink = false,
+    String? cookie,
   }) async {
-    final cookie = await _account.invokeMethod<String>('login', {
-      'dark': dark,
-      'eink': eink,
-    });
-    if (cookie == null || cookie.isEmpty) return null;
-    final run = _Collection(cookie, request, progress);
+    // 传入的 cookie 优先：验证码登录已经在本机换到了登录态，没必要再
+    // 唤起原生 WebView（Kindle 上那个页面渲染不出来）。
+    final resolved = cookie ??
+        await _account.invokeMethod<String>('login', {
+          'dark': dark,
+          'eink': eink,
+        });
+    if (resolved == null || resolved.isEmpty) return null;
+    final run = _Collection(resolved, request, progress);
     return ApiClient.instance.withCancellation(request, run.collect);
   }
 
