@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'app_log.dart';
+
 /// 番茄短信验证码登录（passport web SDK，纯 HTTP，不依赖 WebView）。
 ///
 /// 为什么不用内嵌 WebView：Kindle 的 WebView 是裁剪过的 Silk 引擎，番茄登录页
@@ -39,8 +41,18 @@ class FanqieSmsLogin {
   /// 最近一次请求的人话错误。
   String? lastError;
 
+  /// 手机号格式校验：番茄只接受中国大陆 11 位手机号，别的号码发出去
+  /// 要么被服务端判非法、要么白等一条不会到达的短信。前置拦掉比等接口
+  /// 返回错误码快得多，也给用户一句能立刻改的提示。
+  static bool isValidPhone(String phone) =>
+      RegExp(r'^1[3-9]\d{9}$').hasMatch(phone.replaceAll(RegExp(r'[^0-9]'), ''));
+
   Future<bool> sendCode(String phone, {String? countryCode}) async {
     lastError = null;
+    if (!isValidPhone(phone)) {
+      lastError = '请输入正确的 11 位手机号';
+      return false;
+    }
     final body = _form({
       'mix_mode': '1',
       'mobile': _obfuscate(_normalizePhone(phone, countryCode)),
@@ -59,17 +71,31 @@ class FanqieSmsLogin {
   /// 用短信验证码登录。成功时 [cookie] 会被填上。
   Future<bool> login(String phone, String code, {String? countryCode}) async {
     lastError = null;
+    if (!isValidPhone(phone)) {
+      lastError = '请输入正确的 11 位手机号';
+      return false;
+    }
+    if (!RegExp(r'^\d{4,6}$').hasMatch(code.replaceAll(RegExp(r'[^0-9]'), ''))) {
+      lastError = '请输入短信里的验证码';
+      return false;
+    }
     final body = _form({
       'mix_mode': '1',
       'mobile': _obfuscate(_normalizePhone(phone, countryCode)),
-      'code': _obfuscate(code),
+      // 验证码同样要先洗掉非数字：用户在短信里复制时常带上空格或换行，
+      // 直接混淆进去会让服务端判「格式不对」，而不是「验证码错误」。
+      'code': _obfuscate(code.replaceAll(RegExp(r'[^0-9]'), '')),
       'type': '3731',
       'is6Digits': '1',
       'fixed_mix_mode': '1',
     });
     final result = await _post('/passport/web/sms_login/', body);
     if (result.errorCode != 0) {
-      lastError = _describe(result.errorCode, result.description);
+      final code0 = result.errorCode;
+      lastError = _describe(code0, result.description);
+      // 3052 / 3053 是验证码本身的问题：清掉旧 cookie，避免把半截登录态
+      // 带给后端；用户重填验证码即可继续，不需要重发短信。
+      if (code0 == 3052 || code0 == 3053) cookie = null;
       return false;
     }
     final jar = result.cookies;
@@ -136,21 +162,29 @@ class FanqieSmsLogin {
       },
     );
     try {
-      final response = await _client.post(
-        uri,
-        headers: const {
-          'User-Agent':
-              'Mozilla/5.0 (Linux; Android 7.1.2; KFJWI) AppleWebKit/537.36 '
-                  '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Referer': '$_origin/main/writer/login',
-          'Origin': _origin,
-          'Accept': 'application/json, text/plain, */*',
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: body,
-      );
+      // 墨水屏设备的网络栈经常在域名解析或 TLS 握手上卡住且不会主动失败，
+      // 不设上限就会一直停在「发送中…」。15 秒是能容忍的上限：正常 1-3 秒
+      // 内就该返回，超时给一句能行动的提示，比无限等好。
+      final response = await _client
+          .post(
+            uri,
+            headers: const {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 7.1.2; KFJWI) AppleWebKit/537.36 '
+                      '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+              'Referer': '$_origin/main/writer/login',
+              'Origin': _origin,
+              'Accept': 'application/json, text/plain, */*',
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: body,
+          )
+          .timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) {
-        return _Result(errorCode: -1, description: '网络错误（${response.statusCode}）');
+        return _Result(
+          errorCode: -1,
+          description: '服务器返回异常（${response.statusCode}），请稍后重试',
+        );
       }
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       final data = decoded is Map ? decoded['data'] : null;
@@ -161,8 +195,20 @@ class FanqieSmsLogin {
         description: description is String ? description : null,
         cookies: _parseSetCookie(response.headers['set-cookie']),
       );
+    } on TimeoutException {
+      return _Result(
+        errorCode: -1,
+        description: '网络超时，请检查网络后重试',
+      );
     } catch (error) {
-      return _Result(errorCode: -1, description: '请求失败：$error');
+      // 原始异常串（SocketException / HandshakeException 等）对用户没有
+      // 任何意义，只会把技术噪音当成失败原因显示出来。统一翻成可行动的
+      // 一句话，原文只进日志。
+      AppLog.w('fanqie', '验证码登录请求失败：$path', error: error);
+      return _Result(
+        errorCode: -1,
+        description: '网络连接失败，请检查网络后重试',
+      );
     }
   }
 
@@ -210,15 +256,24 @@ class FanqieSmsLogin {
   }
 
   /// 把字节的错误码翻成人话。
+  ///
+  /// 已知错误码优先用本地中文话术：字节的 `description` 常是英文短句
+  /// （"invalid parameter"、"user not exist"）或干脆空串，直接显示出来
+  /// 比「验证码不正确」难懂得多。只有本地没有对应码时才回退到服务端描述。
   String _describe(int code, String? description) {
-    if (description != null && description.isNotEmpty) return description;
-    return switch (code) {
+    final local = switch (code) {
       7 => '请求过于频繁，请稍后再试',
-      22 => '应用标识无效',
+      22 => '应用标识无效，请反馈此问题',
       3052 => '验证码不正确',
-      3053 => '验证码已过期',
-      _ => '登录失败（错误码 $code）',
+      3053 => '验证码已过期，请重新获取',
+      3054 => '该手机号暂未注册番茄账号',
+      3055 => '手机号格式不正确',
+      3122 => '请求过于频繁，请稍后再试',
+      _ => null,
     };
+    if (local != null) return local;
+    if (description != null && description.isNotEmpty) return description;
+    return '登录失败（错误码 $code）';
   }
 
   void dispose() => _client.close();
