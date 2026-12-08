@@ -7,27 +7,8 @@ on:
         description: 也跑 libmpv 播放验证（需要桌面会话，托管 runner 上不稳定）
         type: boolean
         default: false
-  pull_request:
-    # 与 android-apk.yml 同理：路径列表只定义一次，push 引用同一份。
-    paths: &windows_paths
-      - 'lib/**'
-      - 'test/**'
-      - 'prebuilt/core/**'
-      - 'native/**'
-      - 'windows/**'
-      - 'third_party/**'
-      - 'pubspec.*'
-      - 'scripts/*windows*'
-      - 'scripts/prepare_core.cjs'
-      - 'scripts/run_rust_host_tests.ps1'
-      - '.github/workflows/windows.yml'
-  push:
-    branches: [master, listen-follow, listen-follow-ex]
-    # 打 tag 也出包（与 android-apk.yml 同理）：发版时 Windows 绿色包随
-    # tag 一起构建并上传为 artifact，Release 直接取用，不必再靠 master
-    # 推送的产物。v1.0.133 预发布曾因缺这条而没有 Windows 版。
-    tags: ['v*']
-    paths: *windows_paths
+  # 墨水屏专版只交付 Android APK：Windows 包与其回归测试不再随推送/PR
+  # 自动构建（上面的 workflow_dispatch 保留，供手动出包）。
 
 permissions:
   contents: read
