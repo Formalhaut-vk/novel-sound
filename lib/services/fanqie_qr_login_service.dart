@@ -92,7 +92,7 @@ class FanqieQrLogin {
     FanqieQrCode code, {
     Duration? timeout,
     void Function()? onScanned,
-    Future<void> Function()? shouldStop,
+    Future<bool> Function()? shouldStop,
   }) async {
     lastError = null;
     final deadline = DateTime.now().add(timeout ?? qrLifetime);
