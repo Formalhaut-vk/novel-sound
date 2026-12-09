@@ -19,7 +19,6 @@ import 'package:material_ui/material_ui.dart';
 import '../services/app_log.dart';
 import '../services/logging/log_export.dart';
 import '../services/logging/log_uploader.dart';
-import '../services/logging/log_models.dart';
 import '../widgets/app_ui/app_ui_scope.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/settings/settings_archive_page.dart';
