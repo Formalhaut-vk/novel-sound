@@ -177,7 +177,7 @@ class AudioFloatingRoutes extends NavigatorObserver with ChangeNotifier {
       _notifying = false;
       if (!_disposed) notifyListeners();
     });
-    SchedulerBinding.instance.ensureVisualUpdate();
+    SchedulerBinding.instance.scheduleFrame();
   }
 
   @override

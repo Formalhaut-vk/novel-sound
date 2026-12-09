@@ -544,7 +544,7 @@ extension _ReaderPagePreferences on _ReaderPageState {
       _captureScrollProgress(updateTextOffset: true);
       unawaited(_persistProgress());
     });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   /// 跟随系统：在跟随与手动之间切换，亮度取当前系统值或用户值。
@@ -604,6 +604,9 @@ extension _ReaderPagePreferences on _ReaderPageState {
     final preset = _effectivePreset;
     final selected = await showModalBottomSheet<int>(
       context: context,
+      // 墨水屏：零转场。全局 TickerMode(false) 会让入场动画停在 t=0，
+      // 弹层卡在屏幕外，用户只看到"点了没反应"或者面板忽然消失。
+      sheetAnimationStyle: AnimationStyle.noAnimation,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
@@ -634,6 +637,9 @@ extension _ReaderPagePreferences on _ReaderPageState {
     final preset = _effectivePreset;
     return showModalBottomSheet<void>(
       context: context,
+      // 墨水屏：零转场。全局 TickerMode(false) 会让入场动画停在 t=0，
+      // 弹层卡在屏幕外，用户只看到"点了没反应"或者面板忽然消失。
+      sheetAnimationStyle: AnimationStyle.noAnimation,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,

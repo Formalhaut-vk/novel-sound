@@ -56,7 +56,7 @@ extension _ReaderPageNavigation on _ReaderPageState {
         _applyChapterFraction(pending);
       }
     });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _applyChapterFraction(double value) {
@@ -109,7 +109,7 @@ extension _ReaderPageNavigation on _ReaderPageState {
       _settleReadTime();
       unawaited(_persistProgress());
     });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   bool get _canFindInChapter =>

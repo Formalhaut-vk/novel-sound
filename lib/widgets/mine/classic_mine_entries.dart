@@ -11,6 +11,7 @@ import '../../pages/cached_dramas_page.dart';
 import '../../pages/fanqie_qr_login_page.dart';
 import '../../pages/library_backup_page.dart';
 import '../../pages/log_viewer_page.dart';
+import '../../pages/log_upload_settings_page.dart';
 import '../home/home_design.dart';
 import '../home/home_shelf.dart';
 import '../home/home_sheet.dart';
@@ -168,6 +169,17 @@ class ClassicMineEntries extends StatelessWidget {
               context,
               const LogViewerPage(),
               label: '运行日志',
+            ),
+          ),
+          ClassicMineEntryRow(
+            icon: LucideIcons.cloud,
+            label: '日志上传',
+            // 紧挨着「运行日志」放：用户看完日志想上报时，下一步就在上面。
+            // 那台设备没有文件管理器，导出的 TXT 拿不出来，上传是唯一通路。
+            onTap: () => _push(
+              context,
+              const LogUploadSettingsPage(),
+              label: '日志上传',
             ),
           ),
           ClassicMineEntryRow(

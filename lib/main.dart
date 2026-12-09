@@ -47,6 +47,7 @@ import 'services/ai_reading/ai_controller.dart';
 import 'services/sync/multi_device_sync_service.dart';
 import 'services/audio_download_store.dart';
 import 'services/audio_floating_routes.dart';
+import 'services/logging/log_uploader.dart';
 import 'services/drama_cache_preferences.dart';
 import 'services/audio_preferences.dart';
 import 'services/drama_feature_preferences.dart';
@@ -331,6 +332,9 @@ Future<void> _loadLocalData() async {
   // 来源之一。放在这里等于「先把界面给出去，再慢慢收拾」。
   unawaited(optional(LibraryStore.instance.runMaintenance));
   unawaited(optional(AudioPreferences.instance.load));
+  // 日志上传地址/token：只有几个键，读一次就常驻内存。上传按钮要能立刻
+  // 判断「有没有配过」，不能等到点了才去 await 读盘。
+  unawaited(optional(LogUploader.load));
   // Until the saved profile loads, retain history so a startup write cannot
   // turn old cloud records into deletions.
   LibraryStore.instance.keepHistoryForSync = true;

@@ -21,6 +21,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../services/app_log.dart';
 import '../services/logging/log_export.dart';
+import '../services/logging/log_uploader.dart';
 import '../services/logging/log_viewer_controller.dart';
 import '../services/book_txt_export.dart';
 import '../services/playlet_share.dart';
@@ -35,7 +36,15 @@ import '../widgets/settings/settings_archive_page.dart';
 import '../widgets/settings/settings_widgets.dart';
 import '../widgets/wenku/wenku_ui.dart';
 
-enum _LogAction { copy, exportVisible, exportAll, exportBoth, share, clear }
+enum _LogAction {
+  copy,
+  exportVisible,
+  exportAll,
+  exportBoth,
+  share,
+  upload,
+  clear,
+}
 
 // Note: 查看历史时冻结列表，导出复用 TXT 通道；见本地
 // .agents/notes/implemented/feature/2026-10-12-log-viewer-redesign.md。
@@ -201,6 +210,60 @@ class _LogViewerPageState extends State<LogViewerPage>
     }
   }
 
+  /// 把应用 + 核心日志打包上传到用户配置的服务。
+  ///
+  /// 上传走的是「应用 + 核心」这一种口径——排查墨水屏问题时几乎总要看两边：
+  /// Dart 侧的 `ui` 打点说明界面卡在哪一步，核心日志说明请求本身有没有发出去。
+  /// 只传一边容易得出错误结论。
+  ///
+  /// 失败必须原样呈现：墨水屏上 SnackBar 一闪而过，所以除了 SnackBar 还会
+  /// 把结果写进本地偏好，设置页能回显上一次上传的结果。
+  Future<void> _uploadLogs(List<LogEntry> appEntries) async {
+    if (_exporting) return;
+    if (!LogUploader.configured) {
+      _message('还没有填写上传地址，请到「设置 → 日志上传」里填一次');
+      return;
+    }
+    setState(() => _exporting = true);
+    final now = DateTime.now();
+    try {
+      final rustEntries = await RustLogSource.readEntries();
+      if (!mounted) return;
+      final snapshot = CombinedLogExportSnapshot(
+        appEntries: appEntries,
+        rustEntries: rustEntries,
+        time: now,
+      );
+      if (snapshot.isEmpty) {
+        _message(
+          rustEntries == null ? '应用暂无日志，核心日志未获取（文件不存在或读取失败）' : '暂无可上传的应用或核心日志',
+        );
+        return;
+      }
+      final uploader = LogUploader();
+      try {
+        final result = await uploader.upload(
+          text: snapshot.text,
+          fileName: snapshot.fileName,
+        );
+        if (!mounted) return;
+        _message(
+          result.ok
+              ? '已上传应用 ${snapshot.appEntries.length} 条 + 核心 ${snapshot.coreSummary}，'
+                    '服务器编号：${result.remoteName}'
+              : '上传失败：${result.error}',
+        );
+      } finally {
+        uploader.dispose();
+      }
+    } catch (error, stack) {
+      AppLog.w('logup', '日志上传前置步骤失败', error: error, stack: stack);
+      _message('上传失败，请重试');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   Future<void> _share(List<LogEntry> entries, LogSource source) async {
     final text = formatLogLines(entries, maxLines: 500);
     // Large stacks can exceed Android's Intent size even below the entry cap.
@@ -266,6 +329,17 @@ class _LogViewerPageState extends State<LogViewerPage>
               : '${visible.length} 条 · 系统分享',
           enabled: visible.isNotEmpty,
         ),
+        _actionRow(
+          _LogAction.upload,
+          LucideIcons.cloud,
+          '上传日志',
+          // 墨水屏上导出的 TXT 用户自己也拿不出来：那台设备没有文件管理器。
+          // 上传是唯一一条「点一下就送到开发者那边」的通路。
+          LogUploader.configured
+              ? '应用 ${appAll.length} 条 + 核心日志 · 传到日志服务器'
+              : '还没填上传地址 · 到「设置 → 日志上传」里填',
+          enabled: !_exporting,
+        ),
         Divider(height: 17, color: HomePalette.of(context).line),
         _actionRow(
           _LogAction.clear,
@@ -288,6 +362,8 @@ class _LogViewerPageState extends State<LogViewerPage>
         await _exportBoth(appAll);
       case _LogAction.share:
         await _share(visible, source);
+      case _LogAction.upload:
+        await _uploadLogs(appAll);
       case _LogAction.clear:
         await _confirmClear();
     }
