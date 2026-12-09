@@ -86,6 +86,13 @@ part 'library_shelf_widgets.dart';
 /// 下划线要走过一段看得见的距离。
 const _classicUnderlineDuration = Duration(milliseconds: 300);
 
+/// 书架更新探测最多查几本。
+///
+/// 这个数字直接决定「返回书架」要等多久：单本接口在真机上 0.6~1.4 秒，
+/// 取 6 本约 2~8 秒（并发发起，实际约等于最慢那一本）。角标只是提示，
+/// 完整的目录信息在用户点开书时由详情页拉取，那里才是权威来源。
+const _updateProbeLimit = 6;
+
 /// 官方分工：书架 tab 只放书籍类，追剧 / 追漫的视频类只进「收藏」tab
 /// （与短剧页收藏频道同一批 [ShelfStore] 数据）。
 bool _isVideoKind(String kind) => kind == 'video' || kind == 'manju';
@@ -348,6 +355,9 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
   String? _shelfKindFilter;
   bool _visible = false;
   final Map<String, int> _latestChapterCounts = {};
+
+  /// 是否已做过一次首屏同步（缓存扫描 + 更新探测）。见 [_applyVisibility]。
+  bool _initialSyncDone = false;
   final _updateChecks = UpdateCheckGate();
 
   /// 离线缓存扫描结果（源限定键，如 `book:123`）。扫描完成前「已缓存」
@@ -423,10 +433,22 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
     if (_visible == visible) return;
     _visible = visible;
     // Catch up once when returning from another tab or an opaque route.
+    //
+    // 只在**首次**露出时做全量重扫（缓存扫描 + 更新探测）。之后每次返回
+    // 都只重画内存里已有的快照——数据本来就在内存，`_load()` 是纯计算，
+    // 不读盘也不联网，几百本也是毫秒级。
+    //
+    // 之前每次返回都 `_scanCache()` + `_refreshUpdates()`：前者遍历离线
+    // 缓存目录，后者按每 3 本一批串行调接口查「有没有新章节」。书架上几十
+    // 本番茄书在单核墨水屏上就是十几秒的等待，而用户此时只是「返回书架」，
+    // 根本没要求任何更新信息。真机日志 `路由pop首帧：15348ms` 即此。
     if (visible) {
       _load();
-      unawaited(_refreshUpdates());
-      if (!_cacheScanComplete) unawaited(_scanCache());
+      if (!_initialSyncDone) {
+        _initialSyncDone = true;
+        unawaited(_refreshUpdates());
+        if (!_cacheScanComplete) unawaited(_scanCache());
+      }
     }
   }
 
@@ -523,7 +545,10 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
           entry.item,
     ];
     var changed = false;
-    for (final item in books) {
+    // 本地缓存目录同样只查前几本：这是逐本 await 读盘（savedCatalogue 走
+    // 缓存存储），一本书一次 IO，几十本就是几十次串行 IO。书架上有几百章
+    // 缓存时，单次返回书架就能明显感到停顿。
+    for (final item in books.take(_updateProbeLimit)) {
       final key = ShelfIdentity.contentKeyOf(item);
       try {
         final book = await cache.savedCatalogue(item.id);
@@ -544,25 +569,31 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
     if (widget.cacheStore == null || widget.chapterCountLoader != null) {
       final network = await (widget.connectivity ?? probeConnectivity)();
       if (network?.online == true) {
-        for (var i = 0; i < books.length; i += 3) {
-          if (!mounted || !_visible) break;
-          await Future.wait(
-            books.skip(i).take(3).map((item) async {
-              final key = ShelfIdentity.contentKeyOf(item);
-              try {
-                final count =
-                    await (widget.chapterCountLoader ?? loadBookChapterCount)(
-                      item.id,
-                    );
-                if (!mounted || count <= 0) return;
-                if (_latestChapterCounts[key] != count) changed = true;
-                _latestChapterCounts[key] = count;
-              } catch (_) {
-                // 单本更新检测失败不清空进度或阻止其他书籍更新。
-              }
-            }),
-          );
-        }
+        // 只探测「最近在读」的少量书，不再横扫整个书架。
+        //
+        // 更新标记只是书架上的一个小角标，不值得为它把几十本书逐个查一遍：
+        // 每 3 本一批串行、每批等完才做下一批，单本接口 0.6~1.4 秒，30 本
+        // 就是十几秒，而这些开销发生在「用户只是返回书架」的时候。
+        // 用户点开某本书时，详情页本来就会拉最新目录，那里的数据是准的。
+        //
+        // 取书架前几本：书架本身按最近使用排序，用户真在读的就在前面。
+        await Future.wait(
+          books.take(_updateProbeLimit).map((item) async {
+            if (!mounted || !_visible) return;
+            final key = ShelfIdentity.contentKeyOf(item);
+            try {
+              final count =
+                  await (widget.chapterCountLoader ?? loadBookChapterCount)(
+                    item.id,
+                  );
+              if (!mounted || count <= 0) return;
+              if (_latestChapterCounts[key] != count) changed = true;
+              _latestChapterCounts[key] = count;
+            } catch (_) {
+              // 单本更新检测失败不清空进度或阻止其他书籍更新。
+            }
+          }),
+        );
       }
     }
     // One rebuild for the whole sweep instead of one per batch.
