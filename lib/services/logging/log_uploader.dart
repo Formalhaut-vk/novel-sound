@@ -18,7 +18,7 @@
 //     信息、cookie、书架内容。日志本身由 AppLog 记录，出问题的行都在里面。
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, SocketException;
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';

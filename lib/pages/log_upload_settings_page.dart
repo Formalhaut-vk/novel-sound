@@ -14,7 +14,6 @@
 //     让用户以为功能坏了的点。
 import 'dart:async';
 
-import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_log.dart';
@@ -24,6 +23,7 @@ import '../services/logging/log_models.dart';
 import '../widgets/app_ui/app_ui_scope.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/settings/settings_archive_page.dart';
+import '../widgets/wenku/wenku_ui.dart';
 
 class LogUploadSettingsPage extends StatefulWidget {
   const LogUploadSettingsPage({super.key});
